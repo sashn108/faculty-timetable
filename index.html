@@ -198,10 +198,10 @@ S.locks=S.result.cells.filter(c=>c.lock);S.result.load=S.tea.map(t=>S.result.cel
 function move(a,d,p,n){if(a.n!=n){finish('Move a class within the same timetable.');return}
 const c=find(a.d,a.p,n);if(!c)return;const A=block(c),o=find(d,p,n),B=o?block(o):[];
 if(A.includes(o)){finish('Choose a slot outside this class.');return}
-const to=B.length?B[0]:{d,p},from={d:A[0].d,p:A[0].p},plan=[];
+const to=B.length?B[0]:{d:+d,p:+p},from={d:A[0].d,p:A[0].p},plan=[];
 for(const[list,at]of[[A,to],[B,from]]){if(!list.length)continue;if(at.p+list.length>S.periods||(at.p<S.lunch&&at.p+list.length>S.lunch)){finish('This class does not fit there.');return}
 list.forEach((x,i)=>plan.push([x,{d:+at.d,p:+at.p+i}]))}
-const err=attempt(plan);if(!err)plan.forEach(([c])=>c.lock=true);finish(err)}
+let err=attempt(plan);if(err.startsWith('The room')){for(const[c,v]of plan){const r=S.rooms.filter(r=>r.type==(c.type=='Lab'?'Lab':'Classroom')).map(rn).find(room=>!S.result.cells.some(x=>!plan.some(q=>q[0]==x)&&x.room==room&&x.d==v.d&&x.p==v.p));if(r)v.room=r}err=attempt(plan)}if(!err)plan.forEach(([c])=>c.lock=true);finish(err)}
 function panel(c){const opt=(a,v)=>a.map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).join('');
 const rooms=S.rooms.filter(r=>r.type==(c.type=='Lab'?'Lab':'Classroom')).map(rn);
 $('ed').innerHTML=`<b>${esc(c.code)} · ${esc(c.sec)}</b>: tap another slot to move or swap.<div class="form"><label>Teacher <select onchange="edit('t',this.value)">${opt(S.tea.map(t=>t.name),c.t)}</select></label>${rooms.length?`<label>Room <select onchange="edit('room',this.value)">${opt(rooms,c.room)}</select></label>`:''}<button onclick="lockSel()">${c.lock?'Unlock':'Lock'}</button><button onclick="draw()">Cancel</button></div>`}
@@ -210,10 +210,10 @@ if(k=='t'){const t=S.tea.find(t=>t.name==v);if(S.result.cells.filter(c=>c.t==v&&
 if(k=='t'){const t=S.tea.find(t=>t.name==v);if(!canTeach(t,list[0].code)){finish(v+' is not listed to teach '+list[0].code+'.');return}}
 const err=attempt(list.map(c=>[c,{[k]:v}]));if(!err)list.forEach(c=>c.lock=true);finish(err)}
 function lockSel(){const list=block(find(sel.d,sel.p,sel.n)),v=!list[0].lock;list.forEach(c=>c.lock=v);finish('')}
-const cell=e=>e.target.closest('td[data-d]');
+const cell=e=>(e.target.nodeType==3?e.target.parentNode:e.target).closest('td[data-d]');
 function pickCell(td){const{d,p,n}=td.dataset,c=find(d,p,n);document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'));if(!c){sel=null;$('ed').innerHTML='';return}sel={d,p,n};td.classList.add('sel');panel(c)}
 $('view').addEventListener('click',e=>{const td=cell(e);if(!td)return;const{d,p,n}=td.dataset;if(sel&&sel.n==n&&!(sel.d==d&&sel.p==p))move(sel,d,p,n);else pickCell(td)});
-$('view').addEventListener('dragstart',e=>{const td=cell(e);if(!td)return;e.dataTransfer.setData('text','class');pickCell(td)});
+$('view').addEventListener('dragstart',e=>{const td=cell(e);if(!td)return;e.dataTransfer.setData('text','class');const{d,p,n}=td.dataset;sel={d,p,n};setTimeout(()=>{if(sel)pickCell(td)})});
 $('view').addEventListener('dragover',e=>{if(sel&&cell(e))e.preventDefault()});
 $('view').addEventListener('drop',e=>{const td=cell(e);if(!td||!sel)return;e.preventDefault();const{d,p,n}=td.dataset;move(sel,d,p,n)});
 function parseCSV(t){const out=[[]];let f='',q=false;t=t.replace(/^\ufeff/,'');
