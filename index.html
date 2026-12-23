@@ -1,5 +1,205 @@
 <!doctype html>
+<html lang="en"><head><meta charset="utf-8"><!doctype html>
 <html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Faculty load and timetable</title>
+<meta name="claude:search" content="A college timetable maker. Enter semesters, subjects with codes and credits, and teachers with weekly load limits, then generate section and faculty timetables automatically.">
+<style>
+:root{--bg:#f3f6f4;--card:#fff;--ink:#14261f;--mute:#566b62;--line:#cbd8d1;--acc:#17634a;--on:#fff;--lab:#f6e3a8;--th:#dcebe4;--bad:#a52a2a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101b17;--card:#182721;--ink:#e6efea;--mute:#9db3a8;--line:#31473d;--acc:#7fcfae;--on:#0d1b15;--lab:#5a4a17;--th:#24463a;--bad:#ff9b92}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101b17;--card:#182721;--ink:#e6efea;--mute:#9db3a8;--line:#31473d;--acc:#7fcfae;--on:#0d1b15;--lab:#5a4a17;--th:#24463a;--bad:#ff9b92}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:16px}h1{font:600 26px Georgia,serif;margin:4px 0 12px}h2{font:600 18px Georgia,serif;margin:22px 0 8px}
+nav{display:flex;gap:4px;border-bottom:2px solid var(--acc)}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:7px 9px;min-width:0}
+button{cursor:pointer}.go,nav .on{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.form{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.form input,.form select{flex:1 1 110px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;background:var(--card)}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.tt td,.tt th{min-width:82px;text-align:center;font-size:13px}.t{background:var(--th)}.l{background:var(--lab)}
+.bad{color:var(--bad)}td[data-d]{cursor:pointer}td.sel{outline:3px solid var(--acc);outline-offset:-3px}#ed:not(:empty){position:sticky;bottom:env(safe-area-inset-bottom,0);background:var(--card);border:2px solid var(--acc);padding:8px;margin-top:8px}.hd{text-align:center;border:1px solid var(--line);background:var(--card);padding:8px;margin-top:22px}.leg{font-size:12px;margin-top:6px}@media print{nav,.form,button{display:none}}p{color:var(--mute)}
+</style></head><body><main>
+<h1>Faculty load and timetable</h1>
+<nav id="nav"></nav><div id="view"></div><div id="ed" role="status"></div>
+</main><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script>
+const KEY='facload1',DAYS=['Mon','Tue','Wed','Thu','Fri','Sat'];
+const sample={days:5,periods:7,lunch:4,
+sems:[{name:'Sem 3',secs:2},{name:'Sem 5',secs:1}],
+subs:[{code:'CS201',name:'Data Structures',sem:'Sem 3',credit:4,hrs:4,type:'Theory'},{code:'CS202',name:'DS Lab',sem:'Sem 3',credit:1,hrs:2,type:'Lab'},{code:'CS301',name:'DBMS',sem:'Sem 5',credit:3,hrs:3,type:'Theory'}],
+tea:[{name:'Teacher A',max:12,can:''},{name:'Teacher B',max:10,can:''},{name:'Teacher C',max:12,can:'CS301'}],rooms:[{block:'Block A',no:'101',type:'Classroom'},{block:'Block A',no:'102',type:'Classroom'},{block:'Block B',no:'Lab 1',type:'Lab'}],result:null};
+let S=sample,tab='Setup',msg='';
+try{S=JSON.parse(localStorage.getItem(KEY))||sample}catch(e){}
+S.rooms=S.rooms||[];
+if(!S.iter){Object.assign(S,{iter:1,days:6,periods:10,lunch:5,result:null})}
+const rn=r=>r.block+', '+r.no;
+function addRoom(){const block=val('rb'),no=val('rno');if(!block||!no){alertMsg('Enter both block and room number.');return}if(S.rooms.some(r=>r.block==block&&r.no==no)){alertMsg('That room already exists.');return}S.rooms.push({block,no,type:val('rt')});change()}
+const $=id=>document.getElementById(id),esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+function change(){S.result=null;msg='';save();draw()}
+const table=(head,rows,key)=>`<div class="scroll"><table><tr>${head.map(h=>`<th>${h}</th>`).join('')}<th></th></tr>${rows.map((r,i)=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}<td><button onclick="del('${key}',${i})">Remove</button></td></tr>`).join('')}</table></div>`;
+function del(k,i){const x=S[k].splice(i,1)[0];if(k=='sems')S.subs=S.subs.filter(s=>s.sem!=x.name);change()}
+const val=id=>$(id).value.trim();
+function addSem(){const n=val('sn');if(!n||S.sems.some(s=>s.name==n))return;S.sems.push({name:n,secs:Math.max(1,+val('sc')||1)});change()}
+function addSub(){const code=val('c').toUpperCase(),name=val('n'),cr=val('cr'),credit=+cr,type=val('ty'),sem=val('se');
+if(!code||!name||!sem||cr===''||!(credit>=0)){alertMsg('Enter a code, name, credit and semester.');return}
+if(S.subs.some(s=>s.code==code)){alertMsg('That subject code already exists.');return}
+let th=type=='Lab'?0:+val('th')||0,lab=type=='Theory'?0:+val('lh')||0;
+if(type=='Theory'&&!th)th=Math.round(credit);if(type=='Lab'&&!lab)lab=Math.round(credit*2);
+if(type=='Theory + Lab'&&!(th&&lab)){alertMsg('Enter both theory and lab hours per week.');return}
+if(!(th+lab)){alertMsg('For a zero-credit subject, enter its hours per week.');return}
+S.subs.push({short:val('sh'),code,name,sem,credit,type,th,lab,hrs:th+lab});change()}
+function addTea(){const name=val('tn');if(!name||S.tea.some(t=>t.name==name))return;S.tea.push({name,max:+val('tm')||12,can:val('tc').toUpperCase()});change()}
+function alertMsg(t){$('err').textContent=t}
+function setOpt(k,v){S[k]=+v;change()}
+function once(){
+const load=S.tea.map(()=>0),busyT=S.tea.map(()=>({})),busyS={},busyR={},cells=[],miss=[],jobs=[];
+S.subs.forEach(s=>{const sm=S.sems.find(x=>x.name==s.sem);if(!sm)return;const parts=s.type=='Theory + Lab'?[{...s,type:'Theory',hrs:s.th},{...s,type:'Lab',hrs:s.lab}]:[s];for(let i=0;i<sm.secs;i++){const r=Math.random();parts.forEach(p=>jobs.push({s:p,sec:s.sem+' '+String.fromCharCode(65+i),r}))}});
+const eligible=s=>S.tea.map((t,i)=>i).filter(i=>{const c=S.tea[i].can.split(/[,\s]+/).filter(Boolean);return!c.length||c.includes(s.code)});
+jobs.sort((a,b)=>eligible(a.s).length-eligible(b.s).length||(b.s.type=='Lab')-(a.s.type=='Lab')||b.s.hrs-a.s.hrs||a.r-b.r);
+for(const{s,sec}of jobs){
+const prev=cells.filter(c=>c.sec==sec&&c.code==s.code).map(c=>c.t);
+const t=eligible(s).filter(i=>load[i]+s.hrs<=S.tea[i].max).sort((a,b)=>(prev.includes(S.tea[b].name)-prev.includes(S.tea[a].name))||load[a]/S.tea[a].max-load[b]/S.tea[b].max||Math.random()-.5)[0];
+if(t===undefined){miss.push(`${s.code} ${s.type} for ${sec}: no eligible teacher has ${s.hrs} free hours`);continue}
+load[t]+=s.hrs;busyS[sec]=busyS[sec]||{};let left=s.hrs;
+while(left>0){const len=s.type=='Lab'?Math.min(2,left):1,opts=[];
+for(let d=0;d<S.days;d++)for(let p=0;p+len<=S.periods;p++){
+if(len>1&&p<S.lunch&&p+len>S.lunch)continue;
+let free=true;for(let k=0;k<len;k++)if(busyS[sec][d+'-'+(p+k)]||busyT[t][d+'-'+(p+k)])free=false;
+let room='';if(free&&S.rooms.length){const used=r=>cells.some(c=>c.sec==sec&&c.room==rn(r));const r=[...S.rooms].sort((a,b)=>used(b)-used(a)).find(r=>r.type==(s.type=='Lab'?'Lab':'Classroom')&&Array.from({length:len},(_,k)=>!busyR[rn(r)+'|'+d+'-'+(p+k)]).every(Boolean));if(r)room=rn(r);else free=false}
+if(free){const same=cells.filter(c=>c.sec==sec&&c.d==d),repeat=same.some(c=>c.code==s.code);opts.push({d,p,room,score:(s.type=='Lab'&&p<S.lunch?50:0)+(repeat?100:0)+same.length*3+p*.5+Math.random()*2})}}
+if(!opts.length){miss.push(`${s.code} ${s.type} for ${sec}: ${left} hour(s) have no free slot or suitable room`);load[t]-=left;break}
+const o=opts.sort((a,b)=>a.score-b.score)[0];
+for(let k=0;k<len;k++){const key=o.d+'-'+(o.p+k);busyS[sec][key]=busyT[t][key]=1;if(o.room)busyR[o.room+'|'+key]=1;cells.push({room:o.room,d:o.d,p:o.p+k,sec,code:s.code,type:s.type,t:S.tea[t].name})}
+left-=len}}
+return{cells,miss,load}}
+function generate(){
+if(!S.subs.length||!S.tea.length){msg='Add at least one subject and one teacher.';draw();return}
+let best;const t0=Date.now();for(let i=0;i<400&&(!i||Date.now()-t0<4000);i++){const r=once();if(!best||r.miss.length<best.miss.length)best=r;if(!best.miss.length)break}
+S.result=best;save();tab='Timetable';draw()}
+const FULL=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const clock=m=>(Math.floor(m/60)%12||12)+'.'+String(m%60).padStart(2,'0')+(m<720?'AM':'PM');
+const slot=p=>{const m=p<S.lunch?480+p*60:830+(p-S.lunch)*60;return clock(m)+'-<br>'+clock(m+60)};
+const short=s=>s.short||s.name.split(/\s+/).filter(w=>!/^(to|and|of|the|in)$/i.test(w)).map(w=>/^\d+$/.test(w)?' '+w:w[0].toUpperCase()).join('');
+function grid(title,list,label){
+let head=`<h2>${esc(title)}</h2>`,legend='';
+if(who=='sec'&&list.length){const sem=title.slice(0,-2),n={};list.forEach(c=>{if(c.type!='Lab'&&c.room)n[c.room]=(n[c.room]||0)+1});const home=Object.keys(n).sort((a,b)=>n[b]-n[a])[0]||'';
+head=`<div class="hd"><b>SIKSHA ‘O’ ANUSANDHAN DEEMED TO BE UNIVERSITY<br>INSTITUTE OF TECHNICAL EDUCATION &amp; RESEARCH<br>TIMETABLE – ${esc(sem)} B.TECH<br>SECTION – ${esc(title.slice(-1))}${home?'<br>ROOM NO: – '+esc(home):''}</b></div>`;
+legend='<div class="leg">'+S.subs.filter(s=>s.sem==sem).map(s=>{const L=s.type=='Lab'?0:s.type=='Theory'?s.hrs:s.th,P=s.type=='Lab'?s.hrs:s.type=='Theory'?0:s.lab,t=[...new Set(list.filter(c=>c.code==s.code).map(c=>c.t))].join(', ')||'Not assigned';return esc(`${s.code} - ${s.name} (${short(s)}) - CR (${s.credit}) - ${L}L - ${P}P - ${t}`)}).join('<br>')+'</div>'}
+let h=head+`<div class="scroll"><table class="tt"><tr><th>Day</th>${Array.from({length:S.periods},(_,p)=>`<th>${slot(p)}</th>`).join('')}</tr>`;
+const at=(d,p)=>list.find(x=>x.d==d&&x.p==p),key=c=>c?[c.code,c.type,c.room,c[label]].join('|'):'';
+for(let d=0;d<S.days;d++){h+=`<tr><th>${FULL[d]}</th>`;for(let p=0;p<S.periods;){const c=at(d,p);if(!c){h+=`<td data-d="${d}" data-p="${p}" data-n="${esc(title)}">X</td>`;p++;continue}
+let n=1;if(c.type=='Lab')while(p+n<S.periods&&p+n!=S.lunch&&key(at(d,p+n))==key(c))n++;
+const s=S.subs.find(x=>x.code==c.code),nm=(s?short(s):c.code)+(c.type=='Lab'?' LAB':'');
+h+=`<td draggable="true" data-d="${d}" data-p="${p}" data-n="${esc(title)}" colspan="${n}" class="${c.type=='Lab'?'l':''}"><b>${esc(nm)}</b>${who!='sec'?'<br>'+esc(c[label]):''}${c.room&&who!='room'&&c.type=='Lab'?' ('+esc(c.room)+')':''}${who=='t'&&c.room&&c.type!='Lab'?'<br>'+esc(c.room):''}</td>`;p+=n}h+='</tr>'}
+return h+'</table></div>'+legend}
+let who='sec';
+function draw(){
+sel=null;$('ed').innerHTML='';
+$('nav').innerHTML=['Setup','Timetable','Substitute'].map(n=>`<button class="${n==tab?'on':''}" onclick="tab='${n}';draw()">${n}</button>`).join('');
+if(tab=='Substitute'){subView();return}
+if(tab=='Setup'){
+const opt=(k,l,a)=>`<label>${l} <select onchange="setOpt('${k}',this.value)">${a.map(v=>`<option ${v==S[k]?'selected':''}>${v}</option>`).join('')}</select></label>`;
+$('view').innerHTML=`<p>Sample data is filled in. Remove it and add your own. Changes are saved in this browser.</p><p class="bad" id="err">${esc(msg)}</p>
+<div class="form"><button onclick="loadTest(this)">Load test data (50 faculty, 12 sections)</button></div>
+<h2>Bulk import (CSV)</h2><div class="form"><input type="file" accept=".csv,text/csv" aria-label="CSV file to import" onchange="importFile(this.files[0])"></div><details><summary>Column headings to use (one kind per file)</summary><p>Subjects: code,name,semester,sections,credit,theory,lab,short<br>Teachers: teacher,max,can (separate codes with spaces)<br>Rooms: block,room,type (Classroom or Lab)</p></details>
+<h2>College week</h2><div class="form">${opt('days','Working days',[5,6])}${opt('periods','Periods per day',[6,7,8,10])}${opt('lunch','Lunch after period',[3,4,5])}</div>
+<h2>Semesters</h2><div class="form"><input id="sn" placeholder="Semester name"><input id="sc" type="number" min="1" placeholder="No. of sections"><button onclick="addSem()">Add semester</button></div>${table(['Semester','Sections'],S.sems.map(s=>[s.name,s.secs]),'sems')}
+<h2>Subjects</h2><div class="form"><input id="c" placeholder="Code"><input id="n" placeholder="Subject name"><input id="sh" placeholder="Short name (optional)"><select id="se">${S.sems.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select><input id="cr" type="number" min="0" placeholder="Credit"><select id="ty"><option>Theory</option><option>Lab</option><option>Theory + Lab</option></select><input id="th" type="number" min="0" placeholder="Theory hours/week"><input id="lh" type="number" min="0" placeholder="Lab hours/week"><button onclick="addSub()">Add subject</button></div>${table(['Code','Name','Semester','Credit','Hours','Type'],S.subs.map(s=>[s.code,s.name,s.sem,s.credit,s.type=='Theory + Lab'?s.th+' theory + '+s.lab+' lab':s.hrs,s.type]),'subs')}
+<h2>Teachers</h2><div class="form"><input id="tn" placeholder="Teacher name"><input id="tm" type="number" min="1" placeholder="Max hours/week (12)"><input id="tc" placeholder="Can teach codes (blank = any)"><button onclick="addTea()">Add teacher</button></div>${table(['Name','Max hours','Can teach'],S.tea.map(t=>[t.name,t.max,t.can||'Any']),'tea')}
+<h2>Rooms</h2><div class="form"><input id="rb" placeholder="Block"><input id="rno" placeholder="Room no."><select id="rt"><option>Classroom</option><option>Lab</option></select><button onclick="addRoom()">Add room</button></div>${table(['Block','Room no.','Type'],S.rooms.map(r=>[r.block,r.no,r.type]),'rooms')}
+<p><button class="go" onclick="generate()">Generate timetable</button></p>`;return}
+const R=S.result;
+if(!R){$('view').innerHTML='<p>No timetable yet.</p><button class="go" onclick="generate()">Generate timetable</button>';return}
+const names=who=='sec'?[...new Set(R.cells.map(c=>c.sec))].sort():who=='room'?S.rooms.map(rn):S.tea.map(t=>t.name);
+$('view').innerHTML=`<h2>Faculty load</h2><div class="scroll"><table><tr><th>Teacher</th><th>Assigned</th><th>Limit</th><th>Free</th><th>Subjects</th></tr>${S.tea.map((t,i)=>`<tr><td>${esc(t.name)}</td><td>${R.load[i]} h</td><td>${t.max} h</td><td class="${t.max>R.load[i]?'l':''}">${t.max>R.load[i]?(t.max-R.load[i])+' h under':'Full'}</td><td>${esc([...new Set(R.cells.filter(c=>c.t==t.name).map(c=>c.code+' ('+c.sec+')'))].join(', '))}</td></tr>`).join('')}</table></div>
+<p><b>Clash check (teacher, section, room):</b> ${clash()||'Passed'}<br>Teachers under limit: ${S.tea.filter((t,i)=>R.load[i]<t.max).length} of ${S.tea.length}. With no classes: ${R.load.filter(x=>!x).length}.</p>
+<h2>Unassigned subjects (${R.miss.length})</h2>${R.miss.length?`<p class="bad">${R.miss.map(esc).join('<br>')}</p>`:'<p>None. All subject hours are scheduled with no clashes.</p>'}
+<div class="form"><button class="${who=='sec'?'go':''}" onclick="who='sec';draw()">By section</button><button class="${who=='t'?'go':''}" onclick="who='t';draw()">By teacher</button><button class="${who=='room'?'go':''}" onclick="who='room';draw()">By room</button><button onclick="generate()">Regenerate</button></div>
+${dl?csvBar():''}
+${names.map(n=>grid(n,R.cells.filter(c=>c[who]==n),who=='t'?'sec':who=='room'?'sec':'t')).join('')}`}
+let dl=null,pick='all';
+function csvBar(){const o=(v,l)=>`<option value="${esc(v)}" ${v==pick?'selected':''}>${esc(l)}</option>`;
+return `<div class="form"><select aria-label="What to download" onchange="pick=this.value">${o('all','Whole timetable')}${S.sems.map(s=>o('m:'+s.name,'Semester: '+s.name)).join('')}${S.subs.map(s=>o('s:'+s.code,'Subject: '+s.code+' '+s.name)).join('')}</select><button onclick="csv()">Download CSV</button><button onclick="pdf()">Download PDF (this view)</button></div><p class="bad" id="derr"></p>`}
+async function csv(){const k=pick.slice(0,1),v=pick.slice(2),sem=c=>c.sec.slice(0,-2);
+const list=S.result.cells.filter(c=>pick=='all'||(k=='m'?sem(c)==v:c.code==v)).sort((a,b)=>a.sec.localeCompare(b.sec)||a.d-b.d||a.p-b.p);
+if(!list.length){$('derr').textContent='No scheduled classes for this choice.';return}
+const q=x=>{x=String(x??'');if(/^[=+\-@]/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"'};
+const rows=[['Semester','Section','Day','Period','Subject code','Subject name','Type','Teacher','Room'],...list.map(c=>[sem(c),c.sec.slice(-1),DAYS[c.d],c.p+1,c.code,(S.subs.find(s=>s.code==c.code)||{}).name,c.type,c.t,c.room||''])];
+const name='timetable-'+(pick=='all'?'all':v.replace(/[^\w-]+/g,'-'))+'.csv';
+try{await dl.save({filename:name,data:'\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')})}catch(e){$('derr').textContent='The file was not saved. Tap Download CSV to try again.'}}
+var sel;
+const find=(d,p,n)=>S.result.cells.find(c=>c.d==d&&c.p==p&&c[who]==n);
+function block(c){if(c.type!='Lab')return[c];const all=S.result.cells.filter(x=>x.d==c.d&&['sec','code','type','t','room'].every(k=>x[k]==c[k])&&(x.p<S.lunch)==(c.p<S.lunch)).sort((a,b)=>a.p-b.p);
+let run=[];for(const x of all){if(run.length&&x.p!=run[run.length-1].p+1){if(run.includes(c))break;run=[]}run.push(x)}return run}
+const clash=()=>{const seen=new Set();for(const c of S.result.cells)for(const k of['s'+c.sec,'t'+c.t,c.room&&'r'+c.room]){if(!k)continue;const id=k+'|'+c.d+'|'+c.p;if(seen.has(id))return{s:'The section',t:'The teacher',r:'The room'}[k[0]]+' is already busy in that slot.';seen.add(id)}return''};
+function attempt(changes){const old=changes.map(([c])=>({...c}));changes.forEach(([c,v])=>Object.assign(c,v));const err=clash();if(err)changes.forEach(([c],i)=>Object.assign(c,old[i]));return err}
+function finish(err){if(err){$('ed').textContent=err;sel=null;document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'));return}
+S.result.load=S.tea.map(t=>S.result.cells.filter(c=>c.t==t.name).length);save();const x=[...document.querySelectorAll('.scroll')].map(e=>e.scrollLeft),y=scrollY;draw();document.querySelectorAll('.scroll').forEach((e,i)=>e.scrollLeft=x[i]);scrollTo(0,y)}
+function move(a,d,p,n){if(a.n!=n){finish('Move a class within the same timetable.');return}
+const c=find(a.d,a.p,n);if(!c)return;const A=block(c),o=find(d,p,n),B=o?block(o):[];
+if(A.includes(o)){finish('Choose a slot outside this class.');return}
+const to=B.length?B[0]:{d,p},from={d:A[0].d,p:A[0].p},plan=[];
+for(const[list,at]of[[A,to],[B,from]]){if(!list.length)continue;if(at.p+list.length>S.periods||(at.p<S.lunch&&at.p+list.length>S.lunch)){finish('This class does not fit there.');return}
+list.forEach((x,i)=>plan.push([x,{d:+at.d,p:+at.p+i}]))}
+finish(attempt(plan))}
+function panel(c){const opt=(a,v)=>a.map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).join('');
+const rooms=S.rooms.filter(r=>r.type==(c.type=='Lab'?'Lab':'Classroom')).map(rn);
+$('ed').innerHTML=`<b>${esc(c.code)} · ${esc(c.sec)}</b>: tap another slot to move or swap.<div class="form"><label>Teacher <select onchange="edit('t',this.value)">${opt(S.tea.map(t=>t.name),c.t)}</select></label>${rooms.length?`<label>Room <select onchange="edit('room',this.value)">${opt(rooms,c.room)}</select></label>`:''}<button onclick="draw()">Cancel</button></div>`}
+function edit(k,v){const list=block(find(sel.d,sel.p,sel.n));
+if(k=='t'){const t=S.tea.find(t=>t.name==v);if(S.result.cells.filter(c=>c.t==v&&!list.includes(c)).length+list.length>t.max){finish(v+' would exceed the weekly limit.');return}}
+finish(attempt(list.map(c=>[c,{[k]:v}])))}
+const cell=e=>e.target.closest('td[data-d]');
+function pickCell(td){const{d,p,n}=td.dataset,c=find(d,p,n);document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'));if(!c){sel=null;$('ed').innerHTML='';return}sel={d,p,n};td.classList.add('sel');panel(c)}
+$('view').addEventListener('click',e=>{const td=cell(e);if(!td)return;const{d,p,n}=td.dataset;if(sel&&sel.n==n&&!(sel.d==d&&sel.p==p))move(sel,d,p,n);else pickCell(td)});
+$('view').addEventListener('dragstart',e=>{const td=cell(e);if(!td)return;e.dataTransfer.setData('text','class');pickCell(td)});
+$('view').addEventListener('dragover',e=>{if(sel&&cell(e))e.preventDefault()});
+$('view').addEventListener('drop',e=>{const td=cell(e);if(!td||!sel)return;e.preventDefault();const{d,p,n}=td.dataset;move(sel,d,p,n)});
+function parseCSV(t){const out=[[]];let f='',q=false;t=t.replace(/^\ufeff/,'');
+for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}else if(c=='"')q=true;else if(c==','){out.at(-1).push(f);f=''}else if(c=='\n'){out.at(-1).push(f);f='';out.push([])}else if(c!='\r')f+=c}
+out.at(-1).push(f);return out.filter(r=>r.some(x=>x.trim()))}
+function importText(text){const[head,...rows]=parseCSV(text);const H=(head||[]).map(x=>x.trim().toLowerCase());
+const kind=H.includes('code')?'sub':H.includes('teacher')?'tea':H.includes('room')?'room':'';
+if(!kind){msg='Column headings not recognised. Nothing was imported.';draw();return}
+let added=0;const bad=[];rows.forEach((r,i)=>{const o={};H.forEach((k,j)=>o[k]=(r[j]||'').trim());
+if(kind=='sub'){const code=o.code.toUpperCase(),credit=+o.credit,lab=+o.lab||0;let th=+o.theory||0;if(!th&&!lab)th=Math.round(credit)||0;
+if(!code||!o.name||!o.semester||!o.credit||!(credit>=0)||!(th+lab>0)||S.subs.some(s=>s.code==code))return bad.push(i+2);
+if(!S.sems.some(s=>s.name==o.semester))S.sems.push({name:o.semester,secs:Math.max(1,+o.sections||1)});
+S.subs.push({code,name:o.name,sem:o.semester,credit,short:o.short||'',th,lab,hrs:th+lab,type:th&&lab?'Theory + Lab':lab?'Lab':'Theory'})}
+else if(kind=='tea'){if(!o.teacher||S.tea.some(t=>t.name==o.teacher))return bad.push(i+2);S.tea.push({name:o.teacher,max:+o.max||12,can:(o.can||'').toUpperCase()})}
+else{if(!o.block||!o.room||S.rooms.some(x=>x.block==o.block&&x.no==o.room))return bad.push(i+2);S.rooms.push({block:o.block,no:o.room,type:/^lab$/i.test(o.type)?'Lab':'Classroom'})}
+added++});
+change();msg=`Imported ${added} row(s).`+(bad.length?` Skipped line(s) ${bad.join(', ')}: missing, invalid or already listed.`:'');draw()}
+async function importFile(f){if(f)importText(await f.text())}
+async function pdf(){if(!window.jspdf){$('derr').textContent='The PDF library did not load. Check your connection and reload.';return}
+const R=S.result,names=who=='sec'?[...new Set(R.cells.map(c=>c.sec))].sort():who=='room'?S.rooms.map(rn):S.tea.map(t=>t.name);
+if(!names.length){$('derr').textContent='Nothing to print in this view.';return}
+const doc=new jspdf.jsPDF({orientation:'landscape'}),clean=t=>t.replace(/[‘’]/g,"'").replace(/–/g,'-');
+const lines=el=>clean(el.innerHTML.replace(/<br>/g,'\n').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>')).split('\n');
+names.forEach((n,i)=>{if(i)doc.addPage();const d=new DOMParser().parseFromString(grid(n,R.cells.filter(c=>c[who]==n),who=='t'?'sec':who=='room'?'sec':'t'),'text/html');
+const title=lines(d.querySelector('.hd b')||d.querySelector('h2'));doc.setFontSize(11);doc.text(title,148,12,{align:'center'});
+doc.autoTable({html:d.querySelector('table'),startY:14+title.length*5,theme:'grid',margin:{left:8,right:8},styles:{fontSize:8,halign:'center',valign:'middle',textColor:0,lineColor:80,lineWidth:.1,fillColor:255}});
+const leg=d.querySelector('.leg');if(leg){let y=doc.lastAutoTable.finalY+6;doc.setFontSize(8);for(const l of lines(leg)){if(y>200){doc.addPage();y=12}doc.text(l,8,y);y+=4}}});
+try{await dl.save({filename:'timetable-'+(who=='t'?'teachers':who=='room'?'rooms':'sections')+'.pdf',data:doc.output('blob')})}catch(e){$('derr').textContent='The PDF was not saved. Tap the button to try again.'}}
+let away='',day=0;
+function subView(){const R=S.result;if(!R){$('view').innerHTML='<p>Generate a timetable first.</p><button class="go" onclick="generate()">Generate timetable</button>';return}
+if(!S.tea.some(t=>t.name==away))away=S.tea[0]?.name||'';if(day>=S.days)day=0;
+const rows=R.cells.filter(c=>c.t==away&&c.d==day).sort((a,b)=>a.p-b.p).map(c=>{const free=S.tea.filter(t=>t.name!=away&&!R.cells.some(x=>x.t==t.name&&x.d==day&&x.p==c.p)).map(t=>{const can=t.can.split(/[,\s]+/).filter(Boolean);return{n:t.name,load:R.cells.filter(x=>x.t==t.name).length,ok:!can.length||can.includes(c.code)}}).sort((a,b)=>b.ok-a.ok||a.load-b.load);
+return`<tr><td>${slot(c.p)}</td><td>${esc(c.code)} ${esc(c.type)}<br>${esc(c.sec)} ${esc(c.room||'')}</td><td>${free.map(f=>esc(`${f.n} (${f.load} h${f.ok?', can teach this':''})`)).join('<br>')||'No one is free'}</td></tr>`}).join('');
+$('view').innerHTML=`<h2>Find a substitute</h2><div class="form"><label>Absent teacher <select onchange="away=this.value;draw()">${S.tea.map(t=>`<option ${t.name==away?'selected':''}>${esc(t.name)}</option>`).join('')}</select></label><label>Day <select onchange="day=+this.value;draw()">${FULL.slice(0,S.days).map((d,i)=>`<option value="${i}" ${i==day?'selected':''}>${d}</option>`).join('')}</select></label></div>${rows?`<div class="scroll"><table><tr><th>Time</th><th>Class</th><th>Free teachers</th></tr>${rows}</table></div>`:'<p>No classes for this teacher on this day.</p>'}`}
+function loadTest(b){if(b&&!b.dataset.ok){b.dataset.ok=1;b.textContent='Tap again to replace all current data';return}
+const sub=(code,name,short,sem,credit,th,lab)=>({code,name,short,sem,credit,th,lab,hrs:th+lab,type:th&&lab?'Theory + Lab':lab?'Lab':'Theory'});
+S={days:6,periods:10,lunch:5,iter:1,result:null,sems:[{name:'Sem 3',secs:6},{name:'Sem 5',secs:6}],
+subs:[sub('MTH2002','Probability and Statistics','PS','Sem 3',4,4,0),sub('CSE2631','Algorithms Analysis and Design 1','AD 1','Sem 3',4,3,2),sub('CHM2041','Environmental Studies','IES','Sem 3',2,2,0),sub('HSS2023','Microeconomics','IM','Sem 3',3,3,0),sub('CSE2141','Computer Science Workshop 1','CSW 1','Sem 3',4,0,8),sub('EET1211','Digital Logic Design','DLD','Sem 3',4,3,2),sub('GET1433','Introduction to DevOps','ITD','Sem 3',0,3,0),
+sub('DUM501','Dummy Operating Systems','OS','Sem 5',4,3,2),sub('DUM502','Dummy Database Systems','DBMS','Sem 5',4,3,2),sub('DUM503','Dummy Computer Networks','CN','Sem 5',4,3,2),sub('DUM504','Dummy Software Engineering','SE','Sem 5',3,3,0),sub('DUM505','Dummy Elective','ELE','Sem 5',3,3,0)],
+tea:Array.from({length:50},(_,i)=>({name:'Faculty '+String(i+1).padStart(3,'0'),max:i%2?10:12,can:''})),
+rooms:[...Array.from({length:12},(_,i)=>({block:'E',no:String(301+i),type:'Classroom'})),...Array.from({length:10},(_,i)=>({block:'C',no:'Lab '+(i+1),type:'Lab'}))]};
+const others=S.subs.map(s=>s.code).filter(c=>c!='DUM505').join(' ');S.tea.forEach((t,i)=>t.can=i==49?'DUM505':others);
+save();generate()}
+draw();
+if(window.claude&&window.claude.use)window.claude.use('downloads').then(d=>{dl=d;if(tab=='Timetable')draw()});
+else dl={save:async({filename,data})=>{const u=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type:'text/csv'})),a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}};
+</script></body></html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Faculty load and timetable</title>
 <meta name="claude:search" content="A college timetable maker. Enter semesters, subjects with codes and credits, and teachers with weekly load limits, then generate section and faculty timetables automatically.">
