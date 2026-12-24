@@ -32,6 +32,7 @@ td[data-d]{cursor:pointer}td.sel{outline:3px solid var(--acc);outline-offset:-3p
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px}.card{background:var(--card);border-radius:16px;padding:16px;box-shadow:var(--shadow);border:1px solid var(--line);color:var(--mute)}.card b{font-size:28px;font-weight:800;color:var(--ink)}.card b.bad{color:var(--bad)}
 .bar{display:grid;grid-template-columns:minmax(80px,160px) 1fr 56px;gap:10px;align-items:center;margin:6px 0;font-size:13px}.bar i{height:10px;background:var(--line);border-radius:9px;overflow:hidden}.bar em{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));border-radius:9px}
 .tt td.lk{outline:2px dashed var(--ink);outline-offset:-5px}
+.list{max-height:60vh;overflow:auto}.list thead{position:sticky;top:0;z-index:1}.list th input,.list th select{width:100%;min-width:70px;padding:4px 8px}.bar[hidden]{display:none}
 @media print{nav,.form,button{display:none}}
 </style></head><body><main>
 <h1>Faculty load and timetable</h1>
@@ -53,7 +54,18 @@ function addRoom(){const block=val('rb'),no=val('rno');if(!block||!no){alertMsg(
 const $=id=>document.getElementById(id),esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 function change(){S.result=null;msg='';save();draw()}
-const table=(head,rows,key)=>`<div class="scroll"><table><tr>${head.map(h=>`<th>${h}</th>`).join('')}<th></th></tr>${rows.map((r,i)=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}<td><button onclick="startEdit('${key}',${i})">Edit</button> <button onclick="del('${key}',${i})">Remove</button></td></tr>`).join('')}</table></div>`;
+const table=(head,rows,key)=>`<div class="scroll list"><table><thead><tr>${head.map(x=>`<th>${x}</th>`).join('')}<th></th></tr><tr>${head.map((x,j)=>{const v=[...new Set(rows.map(r=>String(r[j])))];return`<th>${v.length>1&&v.length<=6?`<select data-col="${j}" aria-label="Filter ${x}" onchange="flt(this)"><option value="">All</option>${v.map(o=>`<option>${esc(o)}</option>`).join('')}</select>`:`<input data-col="${j}" type="search" placeholder="Search" aria-label="Search ${x}" oninput="flt(this)">`}</th>`}).join('')}<th></th></tr></thead><tbody>${rows.map((r,i)=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}<td><button onclick="startEdit('${key}',${i})">Edit</button> <button onclick="del('${key}',${i})">Remove</button></td></tr>`).join('')}</tbody></table></div>`;
+function flt(el){const t=el.closest('table'),f=[...t.querySelectorAll('[data-col]')];for(const tr of t.tBodies[0].rows)tr.hidden=!f.every(x=>{const c=tr.cells[x.dataset.col].textContent.toLowerCase(),v=x.value.toLowerCase();return!v||(x.tagName=='SELECT'?c==v:c.includes(v))})}
+const HKEY='facload-saved';let hist=[],saveMsg='';
+try{hist=JSON.parse(localStorage.getItem(HKEY))||[]}catch(e){}
+function putHist(){try{localStorage.setItem(HKEY,JSON.stringify(hist));return true}catch(e){return false}}
+const copy=()=>JSON.parse(JSON.stringify(S));
+function keep(){const x=hist.find(x=>x.id==S.result.id);if(x){x.data=copy();putHist()}}
+function record(){const id=Date.now();S.result.id=id;hist.unshift({id,at:new Date().toLocaleString(),data:copy()});saveMsg='';if(!putHist()){hist.shift();saveMsg='This timetable could not be saved. Delete old ones or check browser storage.'}}
+function twice(b){if(b.dataset.ok)return true;b.dataset.ok=1;b.textContent='Tap again to confirm';return false}
+function openSaved(id,b){if(!twice(b))return;S=JSON.parse(JSON.stringify(hist.find(x=>x.id==id).data));save();query='';cur={};go('Timetable')}
+function delSaved(id,b){if(!twice(b))return;hist=hist.filter(x=>x.id!=id);putHist();draw()}
+function savedView(){$('view').innerHTML=`<p class="bad">${esc(saveMsg)}</p><p>Every generated timetable is kept in this browser. Opening one replaces your current setup and timetable.</p>`+(hist.length?`<div class="scroll list"><table><thead><tr><th>Generated</th><th>Hours</th><th>Unassigned</th><th></th></tr></thead><tbody>${hist.map(x=>`<tr><td>${esc(x.at)}</td><td>${x.data.result.cells.length}</td><td>${x.data.result.miss.length}</td><td><button onclick="openSaved(${x.id},this)">Open</button> <button onclick="delSaved(${x.id},this)">Delete</button></td></tr>`).join('')}</tbody></table></div>`:'<p>Nothing saved yet.</p>')}
 function del(k,i){editing=null;const x=S[k].splice(i,1)[0];if(k=='sems')S.subs=S.subs.filter(s=>s.sem!=x.name);change()}
 const val=id=>$(id).value.trim();
 function addSem(){const n=val('sn');if(!n||S.sems.some(s=>s.name==n))return;S.sems.push({name:n,secs:Math.max(1,+val('sc')||1)});change()}
@@ -107,7 +119,7 @@ return{cells,miss,load,dropped}}
 function generate(){
 if(!S.subs.length||!S.tea.length){msg='Add at least one subject and one teacher.';draw();return}
 let best;const t0=Date.now();for(let i=0;i<400&&(!i||Date.now()-t0<4000);i++){const r=once();if(!best||r.miss.length<best.miss.length)best=r;if(!best.miss.length)break}
-S.result=best;save();tab='Timetable';draw()}
+S.result=best;record();save();tab='Timetable';draw()}
 const FULL=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const clock=m=>(Math.floor(m/60)%12||12)+'.'+String(m%60).padStart(2,'0')+(m<720?'AM':'PM');
 const slot=p=>{const m=p<S.lunch?480+p*60:830+(p-S.lunch)*60;return clock(m)+'-<br>'+clock(m+60)};
@@ -125,7 +137,7 @@ const s=S.subs.find(x=>x.code==c.code),nm=(s?short(s):c.code)+(c.type=='Lab'?' L
 h+=`<td draggable="true" style="--h:${[...c.code].reduce((a,x)=>(a*31+x.charCodeAt(0))%360,7)}" data-d="${d}" data-p="${p}" data-n="${esc(title)}" colspan="${n}" class="${c.type=='Lab'?'l':''}${c.lock?' lk':''}"><b>${esc(nm)}</b>${who!='sec'?'<br>'+esc(c[label]):''}${c.room&&who!='room'&&c.type=='Lab'?' ('+esc(c.room)+')':''}${who=='t'&&c.room&&c.type!='Lab'?'<br>'+esc(c.room):''}</td>`;p+=n}h+='</tr>'}
 return h+'</table></div>'+legend}
 let who='sec';
-const TABS=['Semesters','Subjects','Teachers','Rooms','Timetable','Dashboard','Substitute'];
+const TABS=['Semesters','Subjects','Teachers','Rooms','Timetable','Dashboard','Substitute','Saved'];
 let editing=null,cur={},query='';
 function go(n){tab=n;editing=null;msg='';draw()}
 function startEdit(k,i){editing={k,i};draw()}
@@ -152,11 +164,12 @@ const card=(l,v,warn)=>`<div class="card"><b class="${warn?'bad':''}">${v}</b><b
 const rows=S.tea.map((t,i)=>({t,n:R.load[i]})).sort((a,b)=>b.n-a.n);
 return warnBox()+(R.dropped?`<p class="bad">${R.dropped} locked period(s) no longer fit your data and were not kept.</p>`:'')+`<div class="cards">${card('Hours scheduled',R.cells.length+' / '+need,R.cells.length<need)}${card('Unassigned entries',R.miss.length,R.miss.length)}${card('Clashes',bad,bad)}${card('Teachers under limit',rows.filter(r=>r.n<r.t.max).length+' / '+rows.length)}</div>
 <h2>Unassigned subjects</h2>${R.miss.length?`<p class="bad">${R.miss.map(esc).join('<br>')}</p>`:'<p>None.</p>'}
-<h2>Teacher load (hours / limit)</h2>${rows.map(({t,n})=>`<div class="bar"><span>${esc(t.name)}</span><i><em style="width:${Math.min(100,n/t.max*100)}%"></em></i><span>${n} / ${t.max}</span></div>`).join('')}`}
+<h2>Teacher load (hours / limit)</h2><input type="search" placeholder="Search teacher" aria-label="Search teacher" oninput="for(const e of document.querySelectorAll('.bar'))e.hidden=!e.textContent.toLowerCase().includes(this.value.toLowerCase())"><div class="list">${rows.map(({t,n})=>`<div class="bar"><span>${esc(t.name)}</span><i><em style="width:${Math.min(100,n/t.max*100)}%"></em></i><span>${n} / ${t.max}</span></div>`).join('')}</div>`}
 function draw(){
 sel=null;$('ed').innerHTML='';
 $('nav').innerHTML=TABS.map(n=>`<button class="${n==tab?'on':''}" onclick="go('${n}')">${n}</button>`).join('');
 if(tab=='Substitute'){subView();return}
+if(tab=='Saved'){savedView();return}
 const gen=warnBox()+'<p><button class="go" onclick="generate()">Generate timetable</button></p>';
 if(TABS.indexOf(tab)<4){
 const opt=(k,l,a)=>`<label>${l} <select onchange="setOpt('${k}',this.value)">${a.map(v=>`<option ${v==S[k]?'selected':''}>${v}</option>`).join('')}</select></label>`;
@@ -175,7 +188,7 @@ if(tab=='Dashboard'){$('view').innerHTML=dashboard();return}
 const m=matches();if(!m.includes(cur[who]))cur[who]=m[0];
 $('view').innerHTML=`<div class="form"><button class="${who=='sec'?'go':''}" onclick="pickWho('sec')">By section</button><button class="${who=='t'?'go':''}" onclick="pickWho('t')">By teacher</button><button class="${who=='room'?'go':''}" onclick="pickWho('room')">By room</button><button onclick="generate()">Regenerate</button></div>
 <div class="form"><input type="search" placeholder="Search name or number" aria-label="Search" value="${esc(query)}" oninput="find_(this.value)"><select id="pickv" aria-label="Choose" onchange="cur[who]=this.value;showGrid()">${options()}</select></div>
-${S.result.miss.length?`<p class="bad">${S.result.miss.length} unassigned. See the Dashboard.</p>`:''}${dl?csvBar():''}<div id="grid"></div>`;showGrid()}
+${S.result.miss.length?`<p class="bad">${S.result.miss.length} unassigned. See the Dashboard.</p>`:''}${saveMsg?`<p class="bad">${esc(saveMsg)}</p>`:''}${dl?csvBar():''}<div id="grid"></div>`;showGrid()}
 function pickWho(w){who=w;query='';draw()}
 let dl=null,pick='all';
 function csvBar(){const o=(v,l)=>`<option value="${esc(v)}" ${v==pick?'selected':''}>${esc(l)}</option>`;
@@ -194,7 +207,7 @@ let run=[];for(const x of all){if(run.length&&x.p!=run[run.length-1].p+1){if(run
 const clash=()=>{const seen=new Set();for(const c of S.result.cells)if(S.tea.some(t=>t.name==c.t&&isOff(t,c.d)))return 'The teacher is off that day.';for(const c of S.result.cells)for(const k of['s'+c.sec,'t'+c.t,c.room&&'r'+c.room]){if(!k)continue;const id=k+'|'+c.d+'|'+c.p;if(seen.has(id))return{s:'The section',t:'The teacher',r:'The room'}[k[0]]+' is already busy in that slot.';seen.add(id)}return''};
 function attempt(changes){const old=changes.map(([c])=>({...c}));changes.forEach(([c,v])=>Object.assign(c,v));const err=clash();if(err)changes.forEach(([c],i)=>Object.assign(c,old[i]));return err}
 function finish(err){if(err){$('ed').textContent=err;sel=null;document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'));return}
-S.locks=S.result.cells.filter(c=>c.lock);S.result.load=S.tea.map(t=>S.result.cells.filter(c=>c.t==t.name).length);save();const x=[...document.querySelectorAll('.scroll')].map(e=>e.scrollLeft),y=scrollY;draw();document.querySelectorAll('.scroll').forEach((e,i)=>e.scrollLeft=x[i]);scrollTo(0,y)}
+S.locks=S.result.cells.filter(c=>c.lock);S.result.load=S.tea.map(t=>S.result.cells.filter(c=>c.t==t.name).length);save();keep();const x=[...document.querySelectorAll('.scroll')].map(e=>e.scrollLeft),y=scrollY;draw();document.querySelectorAll('.scroll').forEach((e,i)=>e.scrollLeft=x[i]);scrollTo(0,y)}
 function move(a,d,p,n){if(a.n!=n){finish('Move a class within the same timetable.');return}
 const c=find(a.d,a.p,n);if(!c)return;const A=block(c),o=find(d,p,n),B=o?block(o):[];
 if(A.includes(o)){finish('Choose a slot outside this class.');return}
