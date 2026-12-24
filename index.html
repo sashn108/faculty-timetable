@@ -33,6 +33,13 @@ td[data-d]{cursor:pointer}td.sel{outline:3px solid var(--acc);outline-offset:-3p
 .bar{display:grid;grid-template-columns:minmax(80px,160px) 1fr 56px;gap:10px;align-items:center;margin:6px 0;font-size:13px}.bar i{height:10px;background:var(--line);border-radius:9px;overflow:hidden}.bar em{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));border-radius:9px}
 .tt td.lk{outline:2px dashed var(--ink);outline-offset:-5px}
 .list{max-height:60vh;overflow:auto}.list thead{position:sticky;top:0;z-index:1}.list th input,.list th select{width:100%;min-width:70px;padding:4px 8px}.bar[hidden]{display:none}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}.pills button{border-radius:99px}
+.gauge{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;box-shadow:var(--shadow)}.gauge small,.card small{color:var(--mute)}
+.ring,.big{width:104px;height:104px;border-radius:50%;display:grid;place-items:center}.ring{background:radial-gradient(var(--card) 60%,#0000 61%),conic-gradient(var(--c) calc(var(--v)*1%),var(--line) 0)}.ring b{font-size:22px}.big{font-size:48px;font-weight:800}
+.cols{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;align-items:end;text-align:center}.cols div{display:flex;flex-direction:column;gap:4px}.cols i{background:linear-gradient(var(--acc2),var(--acc));border-radius:8px 8px 0 0}.cols b{font-size:20px}
+.chip{display:inline-block;background:var(--th);border-radius:99px;padding:3px 10px;margin:3px;font-size:12px}.card.warn{border-left:4px solid var(--bad)}.card strong{color:var(--ink)}
+.two{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));column-gap:24px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}.tiles>div{display:flex;flex-direction:column;border-radius:14px;padding:12px;border:1px solid var(--line);background:linear-gradient(to top,color-mix(in srgb,var(--acc) 28%,var(--card)) var(--u),var(--card) var(--u))}.tiles b{font-size:24px}
 @media print{nav,.form,button{display:none}}
 </style></head><body><main>
 <h1>Faculty load and timetable</h1>
@@ -157,23 +164,31 @@ const matches=()=>names().filter(n=>n.toLowerCase().includes(query.toLowerCase()
 const options=()=>matches().map(n=>`<option ${n==cur[who]?'selected':''}>${esc(n)}</option>`).join('');
 function showGrid(){sel=null;$('ed').innerHTML='';const n=cur[who];$('grid').innerHTML=n?grid(n,S.result.cells.filter(c=>c[who]==n),who=='sec'?'t':'sec'):'<p>No match.</p>'}
 function find_(v){query=v;cur[who]=matches()[0];$('pickv').innerHTML=options();showGrid()}
-function dashboard(){const R=S.result;
+let fday=0,fper=0,dtab='Overview';
+const pct=(a,b)=>b?Math.round(a/b*100):0;
+const ring=(v,label,note,bad)=>`<div class="gauge"><div class="ring" style="--v:${v};--c:${bad?'var(--bad)':'var(--acc)'}"><b>${v}%</b></div><strong>${label}</strong><small>${note}</small></div>`;
+function dashboard(){const R=S.result,slots=S.days*S.periods;
 const need=S.subs.reduce((a,s)=>a+s.hrs*(S.sems.find(x=>x.name==s.sem)?.secs||0),0);
 const seen=new Set();let bad=0;R.cells.forEach(c=>['s'+c.sec,'t'+c.t,c.room&&'r'+c.room].forEach(k=>{if(!k)return;const id=k+'|'+c.d+'|'+c.p;if(seen.has(id))bad++;seen.add(id)}));
-const card=(l,v,warn)=>`<div class="card"><b class="${warn?'bad':''}">${v}</b><br>${l}</div>`;
 const rows=S.tea.map((t,i)=>({t,n:R.load[i]})).sort((a,b)=>b.n-a.n);
-return warnBox()+(R.dropped?`<p class="bad">${R.dropped} locked period(s) no longer fit your data and were not kept.</p>`:'')+`<div class="cards">${card('Hours scheduled',R.cells.length+' / '+need,R.cells.length<need)}${card('Unassigned entries',R.miss.length,R.miss.length)}${card('Clashes',bad,bad)}${card('Teachers under limit',rows.filter(r=>r.n<r.t.max).length+' / '+rows.length)}</div>
-<h2>Unassigned subjects</h2>${R.miss.length?`<p class="bad">${R.miss.map(esc).join('<br>')}</p>`:'<p>None.</p>'}
-<h2>Teacher load (hours / limit)</h2><input type="search" placeholder="Search teacher" aria-label="Search teacher" oninput="for(const e of document.querySelectorAll('.list .bar'))e.hidden=!e.textContent.toLowerCase().includes(this.value.toLowerCase())"><div class="list">${rows.map(({t,n})=>`<div class="bar"><span>${esc(t.name)}</span><i><em style="width:${Math.min(100,n/t.max*100)}%"></em></i><span>${n} / ${t.max}</span></div>`).join('')}</div>${extras()}`}
-let fday=0,fper=0;
-function extras(){const R=S.result,slots=S.days*S.periods;if(fday>=S.days)fday=0;if(fper>=S.periods)fper=0;
 const usage=S.rooms.map(r=>({r,n:R.cells.filter(c=>c.room==rn(r)).length})).sort((a,b)=>b.n-a.n);
+let body='';
+if(dtab=='Overview'){const cap=rows.reduce((a,x)=>a+x.t.max,0),sum=rows.reduce((a,x)=>a+x.n,0),used=usage.reduce((a,x)=>a+x.n,0);
+const groups=[['No classes',x=>!x.n],['Light (under half)',x=>x.n&&x.n<x.t.max/2],['Healthy',x=>x.n>=x.t.max/2&&x.n<x.t.max],['At limit',x=>x.n>=x.t.max]].map(([l,f])=>[l,rows.filter(f).length]);
+body=`<div class="cards">${ring(pct(R.cells.length,need),'Scheduled',R.cells.length+' of '+need+' hours',R.cells.length<need)}${ring(pct(sum,cap),'Faculty capacity used',sum+' of '+cap+' hours')}${ring(pct(used,usage.length*slots),'Room usage',used+' of '+usage.length*slots+' periods')}<div class="gauge"><div class="big ${bad?'bad':''}">${bad}</div><strong>Clashes</strong><small>${R.miss.length} unassigned entries</small></div></div>
+<h2>Workload spread</h2><div class="cols">${groups.map(([l,n])=>`<div><b>${n}</b><i style="height:${8+pct(n,rows.length)}px"></i><small>${l}</small></div>`).join('')}</div>`}
+else if(dtab=='Unassigned'){const g={};R.miss.forEach(m=>{const x=m.match(/^(\S+) (.+?) for (.+?): (.*)$/);const k=x?x[1]+' · '+x[2]:m;(g[k]=g[k]||{secs:[],why:x?x[4]:''}).secs.push(x?x[3]:'')});
+body=Object.keys(g).length?`<div class="cards list">${Object.entries(g).map(([k,v])=>`<div class="card warn"><strong>${esc(k)}</strong><div>${v.secs.map(s=>`<span class="chip">${esc(s)}</span>`).join('')}</div><small>${esc(v.why)}</small></div>`).join('')}</div>`:'<p>Every subject hour is assigned.</p>'}
+else if(dtab=='Teachers')body=`<div class="form"><input type="search" placeholder="Search teacher" aria-label="Search teacher" oninput="for(const e of document.querySelectorAll('.list .bar'))e.hidden=!e.textContent.toLowerCase().includes(this.value.toLowerCase())"></div><div class="list two">${rows.map(({t,n})=>`<div class="bar"><span>${esc(t.name)}</span><i><em style="width:${Math.min(100,pct(n,t.max))}%"></em></i><span>${n} / ${t.max}</span></div>`).join('')}</div>`;
+else if(dtab=='Rooms')body=usage.length?`<div class="tiles list">${usage.map(({r,n})=>`<div style="--u:${pct(n,slots)}%"><strong>${esc(rn(r))}</strong><b>${pct(n,slots)}%</b><small>${r.type} · ${n} of ${slots}</small></div>`).join('')}</div>`:'<p>No rooms added.</p>';
+else body=freeFinder();
+return warnBox()+(R.dropped?`<p class="bad">${R.dropped} locked period(s) no longer fit your data and were not kept.</p>`:'')+`<div class="pills">${['Overview','Unassigned','Teachers','Rooms','Free slots'].map(n=>`<button class="${n==dtab?'go':''}" onclick="dtab='${n}';draw()">${n}${n=='Unassigned'?' ('+R.miss.length+')':''}</button>`).join('')}</div>`+body}
+function freeFinder(){const R=S.result;if(fday>=S.days)fday=0;if(fper>=S.periods)fper=0;
 const here=R.cells.filter(c=>c.d==fday&&c.p==fper);
 const tea=S.tea.filter(t=>!isOff(t,fday)&&!here.some(c=>c.t==t.name)).map(t=>({t,n:R.cells.filter(c=>c.t==t.name).length})).sort((a,b)=>a.n-b.n);
 const rooms=S.rooms.filter(r=>!here.some(c=>c.room==rn(r)));
-const box=(title,list)=>`<div class="card"><b>${list.length}</b><br>${title}<div style="max-height:200px;overflow:auto;margin-top:8px">${list.map(esc).join('<br>')||'None'}</div></div>`;
-return`<h2>Room and lab usage (periods used / available)</h2>${usage.map(({r,n})=>`<div class="bar"><span>${esc(rn(r))} (${r.type})</span><i><em style="width:${n/slots*100}%"></em></i><span>${n} / ${slots}</span></div>`).join('')||'<p>No rooms added.</p>'}
-<h2>Free-slot finder</h2><div class="form"><select aria-label="Day" onchange="fday=+this.value;draw()">${FULL.slice(0,S.days).map((d,i)=>`<option value="${i}" ${i==fday?'selected':''}>${d}</option>`).join('')}</select><select aria-label="Time" onchange="fper=+this.value;draw()">${Array.from({length:S.periods},(_,p)=>`<option value="${p}" ${p==fper?'selected':''}>${slot(p).replace('<br>',' ')}</option>`).join('')}</select></div><div class="cards">${box('Free teachers',tea.map(x=>`${x.t.name} (${x.n} h)`))}${box('Free classrooms',rooms.filter(r=>r.type=='Classroom').map(rn))}${box('Free labs',rooms.filter(r=>r.type=='Lab').map(rn))}</div>`}
+const box=(title,list)=>`<div class="card"><b>${list.length}</b><br>${title}<div style="max-height:200px;overflow:auto;margin-top:8px">${list.map(x=>`<span class="chip">${esc(x)}</span>`).join('')||'None'}</div></div>`;
+return`<div class="form"><select aria-label="Day" onchange="fday=+this.value;draw()">${FULL.slice(0,S.days).map((d,i)=>`<option value="${i}" ${i==fday?'selected':''}>${d}</option>`).join('')}</select><select aria-label="Time" onchange="fper=+this.value;draw()">${Array.from({length:S.periods},(_,p)=>`<option value="${p}" ${p==fper?'selected':''}>${slot(p).replace('<br>',' ')}</option>`).join('')}</select></div><div class="cards">${box('Free teachers',tea.map(x=>`${x.t.name} (${x.n} h)`))}${box('Free classrooms',rooms.filter(r=>r.type=='Classroom').map(rn))}${box('Free labs',rooms.filter(r=>r.type=='Lab').map(rn))}</div>`}
 function draw(){
 sel=null;$('ed').innerHTML='';
 $('nav').innerHTML=TABS.map(n=>`<button class="${n==tab?'on':''}" onclick="go('${n}')">${n}</button>`).join('');
