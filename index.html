@@ -40,6 +40,7 @@ td[data-d]{cursor:pointer}td.sel{outline:3px solid var(--acc);outline-offset:-3p
 .chip{display:inline-block;background:var(--th);border-radius:99px;padding:3px 10px;margin:3px;font-size:12px}.card.warn{border-left:4px solid var(--bad)}.card strong{color:var(--ink)}
 .two{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));column-gap:24px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}.tiles>div{display:flex;flex-direction:column;border-radius:14px;padding:12px;border:1px solid var(--line);background:linear-gradient(to top,color-mix(in srgb,var(--acc) 28%,var(--card)) var(--u),var(--card) var(--u))}.tiles b{font-size:24px}
+.tt td{position:relative}.x{position:absolute;top:1px;right:1px;padding:0 5px;border:0;background:none;font-size:15px;line-height:1.2;color:var(--mute)}.x:hover{color:var(--bad)}
 @media print{nav,.form,button{display:none}}
 </style></head><body><main>
 <h1>Faculty load and timetable</h1>
@@ -152,9 +153,9 @@ legend='<div class="leg">'+S.subs.filter(s=>s.sem==sem).map(s=>{const L=s.type==
 let h=head+`<div class="scroll"><table class="tt"><tr><th>Day</th>${Array.from({length:S.periods},(_,p)=>`<th>${slot(p)}</th>`).join('')}</tr>`;
 const at=(d,p)=>list.find(x=>x.d==d&&x.p==p),key=c=>c?[c.code,c.type,c.room,c[label]].join('|'):'';
 for(let d=0;d<S.days;d++){h+=`<tr><th>${FULL[d]}</th>`;for(let p=0;p<S.periods;){const c=at(d,p);if(!c){h+=`<td data-d="${d}" data-p="${p}" data-n="${esc(title)}">X</td>`;p++;continue}
-let n=1;if(c.type=='Lab'||patOf(c))while(p+n<S.periods&&p+n!=S.lunch&&key(at(d,p+n))==key(c))n++;
+let n=1;if(merging&&(c.type=='Lab'||patOf(c)))while(p+n<S.periods&&p+n!=S.lunch&&key(at(d,p+n))==key(c))n++;
 const s=S.subs.find(x=>x.code==c.code),nm=(s?short(s):c.code)+(c.type=='Lab'?' LAB':'');
-h+=`<td draggable="true" style="--h:${[...c.code].reduce((a,x)=>(a*31+x.charCodeAt(0))%360,7)}" data-d="${d}" data-p="${p}" data-n="${esc(title)}" colspan="${n}" class="${c.type=='Lab'?'l':''}${c.lock?' lk':''}"><b>${esc(nm)}</b>${who!='sec'?'<br>'+esc(c[label]):''}${c.room&&who!='room'&&c.type=='Lab'?' ('+esc(c.room)+')':''}${who=='t'&&c.room&&c.type!='Lab'?'<br>'+esc(c.room):''}</td>`;p+=n}h+='</tr>'}
+h+=`<td draggable="true" style="--h:${[...c.code].reduce((a,x)=>(a*31+x.charCodeAt(0))%360,7)}" data-d="${d}" data-p="${p}" data-n="${esc(title)}" colspan="${n}" class="${c.type=='Lab'?'l':''}${c.lock?' lk':''}"><button class="x" title="Remove" aria-label="Remove this class">×</button><b>${esc(nm)}</b>${who!='sec'?'<br>'+esc(c[label]):''}${c.room&&who!='room'&&c.type=='Lab'?' ('+esc(c.room)+')':''}${who=='t'&&c.room&&c.type!='Lab'?'<br>'+esc(c.room):''}</td>`;p+=n}h+='</tr>'}
 return h+'</table></div>'+legend}
 let who='sec';
 const TABS=['Semesters','Subjects','Teachers','Rooms','Timetable','Dashboard','Substitute','Saved'];
@@ -176,7 +177,7 @@ editing=null;change()}
 const names=()=>who=='sec'?[...new Set(S.result.cells.map(c=>c.sec))].sort():who=='room'?S.rooms.map(rn):S.tea.map(t=>t.name);
 const matches=()=>names().filter(n=>n.toLowerCase().includes(query.toLowerCase()));
 const options=()=>matches().map(n=>`<option ${n==cur[who]?'selected':''}>${esc(n)}</option>`).join('');
-function showGrid(){sel=null;$('ed').innerHTML='';const n=cur[who];$('grid').innerHTML=n?grid(n,S.result.cells.filter(c=>c[who]==n),who=='sec'?'t':'sec'):'<p>No match.</p>'}
+function showGrid(){merging=false;sel=null;$('ed').innerHTML='';const n=cur[who];$('grid').innerHTML=n?grid(n,S.result.cells.filter(c=>c[who]==n),who=='sec'?'t':'sec'):'<p>No match.</p>'}
 function find_(v){query=v;cur[who]=matches()[0];$('pickv').innerHTML=options();showGrid()}
 let fday=0,fper=0,dtab='Overview';
 const pct=(a,b)=>b?Math.round(a/b*100):0;
@@ -265,9 +266,16 @@ if(k=='t'){const t=S.tea.find(t=>t.name==v);if(S.result.cells.filter(c=>c.t==v&&
 if(k=='t'){const t=S.tea.find(t=>t.name==v);if(!canTeach(t,list[0].code)){finish(v+' is not listed to teach '+list[0].code+'.');return}}
 const err=attempt(list.map(c=>[c,{[k]:v}]));if(!err)list.forEach(c=>c.lock=true);finish(err)}
 function lockSel(){const list=block(find(sel.d,sel.p,sel.n)),v=!list[0].lock;list.forEach(c=>c.lock=v);finish('')}
+let lastDel=null,merging=false;
+function removeClass({d,p,n}){const c=find(d,p,n);if(!c)return;const list=[c],note=`${c.code} ${c.type} for ${c.sec}: ${list.length} hour(s) removed by hand`;
+S.result.cells=S.result.cells.filter(x=>!list.includes(x));S.result.miss.push(note);lastDel={list,note,id:S.result.id};finish('');
+$('ed').innerHTML=`Removed ${esc(c.code)} from ${esc(c.sec)}. <button onclick="undoRemove()">Undo</button>`}
+function undoRemove(){const u=lastDel;if(!u||!S.result||u.id!=S.result.id)return;lastDel=null;S.result.cells.push(...u.list);
+if(clash()){S.result.cells=S.result.cells.filter(x=>!u.list.includes(x));finish('That slot has since been filled, so it cannot be restored.');return}
+S.result.miss.splice(S.result.miss.indexOf(u.note),1);finish('')}
 const cell=e=>(e.target.nodeType==3?e.target.parentNode:e.target).closest('td[data-d]');
 function pickCell(td){const{d,p,n}=td.dataset,c=find(d,p,n);document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'));if(!c){sel=null;$('ed').innerHTML='';return}sel={d,p,n};td.classList.add('sel');panel(c)}
-$('view').addEventListener('click',e=>{const td=cell(e);if(!td)return;const{d,p,n}=td.dataset;if(sel&&sel.n==n&&!(sel.d==d&&sel.p==p))move(sel,d,p,n);else pickCell(td)});
+$('view').addEventListener('click',e=>{const td=cell(e);if(!td)return;if(e.target.classList&&e.target.classList.contains('x')){removeClass(td.dataset);return}const{d,p,n}=td.dataset;if(sel&&sel.n==n&&!(sel.d==d&&sel.p==p))move(sel,d,p,n);else pickCell(td)});
 $('view').addEventListener('dragstart',e=>{const td=cell(e);if(!td)return;e.dataTransfer.setData('text','class');const{d,p,n}=td.dataset;sel={d,p,n};setTimeout(()=>{if(sel)pickCell(td)})});
 $('view').addEventListener('dragover',e=>{if(sel&&cell(e))e.preventDefault()});
 $('view').addEventListener('drop',e=>{const td=cell(e);if(!td||!sel)return;e.preventDefault();const{d,p,n}=td.dataset;move(sel,d,p,n)});
@@ -293,10 +301,12 @@ const R=S.result,names=who=='sec'?[...new Set(R.cells.map(c=>c.sec))].sort():who
 if(!names.length){$('derr').textContent='Nothing to print in this view.';return}
 const doc=new jspdf.jsPDF({orientation:'landscape'}),clean=t=>t.replace(/[‘’]/g,"'").replace(/–/g,'-');
 const lines=el=>clean(el.innerHTML.replace(/<br>/g,'\n').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>')).split('\n');
-names.forEach((n,i)=>{if(i)doc.addPage();const d=new DOMParser().parseFromString(grid(n,R.cells.filter(c=>c[who]==n),who=='t'?'sec':who=='room'?'sec':'t'),'text/html');
+merging=true;names.forEach((n,i)=>{if(i)doc.addPage();const d=new DOMParser().parseFromString(grid(n,R.cells.filter(c=>c[who]==n),who=='t'?'sec':who=='room'?'sec':'t'),'text/html');
+d.querySelectorAll('.x').forEach(e=>e.remove());
 const title=lines(d.querySelector('.hd b')||d.querySelector('h2'));doc.setFontSize(11);doc.text(title,148,12,{align:'center'});
 doc.autoTable({html:d.querySelector('table'),startY:14+title.length*5,theme:'grid',margin:{left:8,right:8},styles:{fontSize:8,halign:'center',valign:'middle',textColor:0,lineColor:80,lineWidth:.1,fillColor:255}});
 const leg=d.querySelector('.leg');if(leg){let y=doc.lastAutoTable.finalY+6;doc.setFontSize(8);for(const l of lines(leg)){if(y>200){doc.addPage();y=12}doc.text(l,8,y);y+=4}}});
+merging=false;
 try{await dl.save({filename:'timetable-'+(who=='t'?'teachers':who=='room'?'rooms':'sections')+'.pdf',data:doc.output('blob')})}catch(e){$('derr').textContent='The PDF was not saved. Tap the button to try again.'}}
 let away='',day=0;
 function subView(){const R=S.result;if(!R){$('view').innerHTML='<p>Generate a timetable first.</p><button class="go" onclick="generate()">Generate timetable</button>';return}
