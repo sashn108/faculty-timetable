@@ -75,19 +75,23 @@ function delSaved(id,b){if(!twice(b))return;hist=hist.filter(x=>x.id!=id);putHis
 function savedView(){$('view').innerHTML=`<p class="bad">${esc(saveMsg)}</p><p>Every generated timetable is kept in this browser. Opening one replaces your current setup and timetable.</p>`+(hist.length?`<div class="scroll list"><table><thead><tr><th>Generated</th><th>Hours</th><th>Unassigned</th><th></th></tr></thead><tbody>${hist.map(x=>`<tr><td>${esc(x.at)}</td><td>${x.data.result.cells.length}</td><td>${x.data.result.miss.length}</td><td><button onclick="openSaved(${x.id},this)">Open</button> <button onclick="delSaved(${x.id},this)">Delete</button></td></tr>`).join('')}</tbody></table></div>`:'<p>Nothing saved yet.</p>')}
 function del(k,i){editing=null;const x=S[k].splice(i,1)[0];if(k=='sems')S.subs=S.subs.filter(s=>s.sem!=x.name);change()}
 const val=id=>$(id).value.trim();
-function addSem(){const n=val('sn');if(!n||S.sems.some(s=>s.name==n))return;S.sems.push({name:n,secs:Math.max(1,+val('sc')||1)});change()}
+function addSem(){const n=val('sn');if(!n||S.sems.some(s=>s.name==n))return;S.sems.push({name:n,secs:Math.min(52,Math.max(1,+val('sc')||1))});change()}
 function addSub(){const code=val('c').toUpperCase(),name=val('n'),cr=val('cr'),credit=+cr,type=val('ty'),sem=val('se');
 if(!code||!name||!sem||cr===''||!(credit>=0)){alertMsg('Enter a code, name, credit and semester.');return}
 if(S.subs.some(s=>s.code==code)){alertMsg('That subject code already exists.');return}
 let th=type=='Lab'?0:+val('th')||0,lab=type=='Theory'?0:+val('lh')||0;
+const pat=patList(val('pt')),ps=pat.reduce((a,b)=>a+b,0);if(pat.length){if(type=='Lab'){if(!lab)lab=ps}else if(!th)th=ps}
+if(!patOk(pat,type=='Lab'?lab:th||Math.round(credit))){alertMsg('Sessions must be numbers from 1 to 5 that add up to the weekly hours, e.g. 3,3,2.');return}
 if(type=='Theory'&&!th)th=Math.round(credit);if(type=='Lab'&&!lab)lab=Math.round(credit*2);
 if(type=='Theory + Lab'&&!(th&&lab)){alertMsg('Enter both theory and lab hours per week.');return}
 if(!(th+lab)){alertMsg('For a zero-credit subject, enter its hours per week.');return}
-S.subs.push({blk:+val('bl')||2,short:val('sh'),code,name,sem,credit,type,th,lab,hrs:th+lab});change()}
-function addTea(){const name=val('tn');if(!name||S.tea.some(t=>t.name==name))return;S.tea.push({name,max:+val('tm')||12,off:val('to'),can:val('tc').toUpperCase()});change()}
+S.subs.push({dept:val('dp'),pat:pat.join(','),blk:+val('bl')||2,short:val('sh'),code,name,sem,credit,type,th,lab,hrs:th+lab});change()}
+const fullName=(base,eid)=>eid?`${base} (${eid})`:base;
+const taken=(name,eid)=>S.tea.some(t=>t.name==name||(eid&&t.eid==eid));
+function addTea(){const base=val('tn'),eid=val('tid'),name=fullName(base,eid);if(!base||taken(name,eid)){alertMsg('Enter a name. The name or ID may already be in use.');return}S.tea.push({dept:val('dt'),name,base,eid,max:+val('tm')||S.defMax||12,off:val('to'),can:val('tc').toUpperCase()});change()}
 function alertMsg(t){$('err').textContent=t}
 function setOpt(k,v){S[k]=+v;change()}
-const canTeach=(t,code)=>{const c=t.can.split(/[,\s]+/).filter(Boolean);return!c.length||c.includes(code)};
+const canTeach=(t,code,dept=(S.subs.find(s=>s.code==code)||{}).dept)=>{if(dept&&t.dept&&dept.toLowerCase()!=t.dept.toLowerCase())return false;const c=t.can.split(/[,\s]+/).filter(Boolean);return!c.length||c.includes(code)};
 const isOff=(t,d)=>(t.off||'').toLowerCase().includes(DAYS[d].toLowerCase());
 const partHrs=(s,type)=>s.type=='Theory + Lab'?(type=='Lab'?s.lab:s.th):s.type==type?s.hrs:0;
 function warnings(){const w=[],slots=S.days*S.periods;let all=0,th=0,lab=0;
@@ -99,29 +103,38 @@ const cap=S.tea.reduce((a,t)=>a+t.max,0);if(all>cap)w.push(`Faculty shortage: ${
 if(S.rooms.length)for(const[type,n]of[['Classroom',th],['Lab',lab]]){const c=S.rooms.filter(r=>r.type==type).length*slots;if(n>c)w.push(`${type} shortage: ${n} periods needed, ${c} available.`)}
 return w}
 const warnBox=()=>{const w=warnings();return w.length?`<p class="bad">${w.map(esc).join('<br>')}</p>`:''};
+const secName=i=>(i>=26?'A':'')+String.fromCharCode(65+i%26);
+const semOf=x=>x.slice(0,x.lastIndexOf(' ')),secOf=x=>x.slice(x.lastIndexOf(' ')+1);
+const patList=v=>String(v||'').split(/[,+\s]+/).filter(Boolean).map(Number);
+const patOk=(p,n)=>!p.length||(p.every(x=>Number.isInteger(x)&&x>=1&&x<=5)&&p.reduce((a,b)=>a+b,0)==n);
+const patOf=c=>(S.subs.find(s=>s.code==c.code)||{}).pat;
 function once(){
 const load=S.tea.map(()=>0),busyT=S.tea.map(()=>({})),busyS={},busyR={},cells=[],miss=[],jobs=[];
-S.subs.forEach(s=>{const sm=S.sems.find(x=>x.name==s.sem);if(!sm)return;const parts=s.type=='Theory + Lab'?[{...s,type:'Theory',hrs:s.th},{...s,type:'Lab',hrs:s.lab}]:[s];for(let i=0;i<sm.secs;i++){const r=Math.random();parts.forEach(p=>jobs.push({s:p,sec:s.sem+' '+String.fromCharCode(65+i),r}))}});
-const eligible=s=>S.tea.map((t,i)=>i).filter(i=>{return canTeach(S.tea[i],s.code)});
-jobs.sort((a,b)=>eligible(a.s).length-eligible(b.s).length||(b.s.type=='Lab')-(a.s.type=='Lab')||b.s.hrs-a.s.hrs||a.r-b.r);
+S.subs.forEach(s=>{const sm=S.sems.find(x=>x.name==s.sem);if(!sm)return;const parts=s.type=='Theory + Lab'?[{...s,type:'Theory',hrs:s.th},{...s,type:'Lab',hrs:s.lab}]:[s];for(let i=0;i<sm.secs;i++){const r=Math.random();parts.forEach(p=>jobs.push({s:p,sec:s.sem+' '+secName(i),r}))}});
+const eligible=s=>S.tea.map((t,i)=>i).filter(i=>{return canTeach(S.tea[i],s.code,s.dept||'')});
+jobs.sort((a,b)=>eligible(a.s).length-eligible(b.s).length||(b.s.type=='Lab'||!!b.s.pat)-(a.s.type=='Lab'||!!a.s.pat)||b.s.hrs-a.s.hrs||a.r-b.r);
 let dropped=0;for(const l of S.locks||[]){const s=S.subs.find(x=>x.code==l.code),t=S.tea.findIndex(x=>x.name==l.t),key=l.d+'-'+l.p,m=s&&S.sems.find(x=>x.name==s.sem),at=l.d+'-'+l.p;
-const ok=m&&t>=0&&l.sec.slice(0,-2)==s.sem&&l.sec.charCodeAt(l.sec.length-1)-65<m.secs&&l.d<S.days&&l.p<S.periods&&canTeach(S.tea[t],l.code)&&!isOff(S.tea[t],l.d)&&load[t]<S.tea[t].max&&(!l.room||S.rooms.some(r=>rn(r)==l.room))&&!(busyS[l.sec]||{})[at]&&!busyT[t][key]&&!busyR[l.room+'|'+key]&&cells.filter(c=>c.sec==l.sec&&c.code==l.code&&c.type==l.type).length<partHrs(s,l.type);
+const ok=m&&t>=0&&semOf(l.sec)==s.sem&&(secOf(l.sec).length>1?26+secOf(l.sec).charCodeAt(1)-65:secOf(l.sec).charCodeAt(0)-65)<m.secs&&l.d<S.days&&l.p<S.periods&&canTeach(S.tea[t],l.code)&&!isOff(S.tea[t],l.d)&&load[t]<S.tea[t].max&&(!l.room||S.rooms.some(r=>rn(r)==l.room))&&!(busyS[l.sec]||{})[at]&&!busyT[t][key]&&!busyR[l.room+'|'+key]&&cells.filter(c=>c.sec==l.sec&&c.code==l.code&&c.type==l.type).length<partHrs(s,l.type);
 if(!ok){dropped++;continue}(busyS[l.sec]=busyS[l.sec]||{})[at]=1;busyT[t][key]=1;if(l.room)busyR[l.room+'|'+key]=1;load[t]++;cells.push({...l,lock:true})}
 for(const{s,sec}of jobs){let left=s.hrs-cells.filter(c=>c.sec==sec&&c.code==s.code&&c.type==s.type).length;if(left<=0)continue;
 const prev=cells.filter(c=>c.sec==sec&&c.code==s.code).map(c=>c.t);
 const t=eligible(s).filter(i=>load[i]+left<=S.tea[i].max).sort((a,b)=>(prev.includes(S.tea[b].name)-prev.includes(S.tea[a].name))||load[a]/S.tea[a].max-load[b]/S.tea[b].max||Math.random()-.5)[0];
 if(t===undefined){miss.push(`${s.code} ${s.type} for ${sec}: no eligible teacher has ${left} free hours`);continue}
 load[t]+=left;busyS[sec]=busyS[sec]||{};
-while(left>0){const len=s.type=='Lab'?Math.min(s.blk||2,left):1,opts=[];
-for(let d=0;d<S.days;d++)for(let p=0;p+len<=S.periods;p++){if(isOff(S.tea[t],d))continue;
+const mine=cells.filter(c=>c.sec==sec),used=new Set(mine.map(c=>c.room)),pref=[...S.rooms].sort((a,b)=>used.has(rn(b))-used.has(rn(a)));
+const usePat=s.pat&&!(s.th&&s.lab&&s.type=='Lab'),queue=usePat?patList(s.pat):[];
+if(usePat){const done={};mine.filter(c=>c.code==s.code&&c.type==s.type).forEach(c=>done[c.d]=(done[c.d]||0)+1);Object.values(done).forEach(n=>{const i=queue.indexOf(n);if(i>=0)queue.splice(i,1)})}
+while(left>0){const len=usePat?Math.min(queue[0]||1,left):s.type=='Lab'?Math.min(s.blk||2,left):1,opts=[];
+for(let d=0;d<S.days;d++)for(let p=0;p+len<=S.periods;p++){if(isOff(S.tea[t],d)||(usePat&&mine.some(c=>c.d==d&&c.code==s.code&&c.type==s.type)))continue;
 if(len>1&&p<S.lunch&&p+len>S.lunch)continue;
 let free=true;for(let k=0;k<len;k++)if(busyS[sec][d+'-'+(p+k)]||busyT[t][d+'-'+(p+k)])free=false;
-let room='';if(free&&S.rooms.length){const used=r=>cells.some(c=>c.sec==sec&&c.room==rn(r));const r=[...S.rooms].sort((a,b)=>used(b)-used(a)).find(r=>r.type==(s.type=='Lab'?'Lab':'Classroom')&&Array.from({length:len},(_,k)=>!busyR[rn(r)+'|'+d+'-'+(p+k)]).every(Boolean));if(r)room=rn(r);else free=false}
-if(free){const same=cells.filter(c=>c.sec==sec&&c.d==d),repeat=same.some(c=>c.code==s.code);opts.push({d,p,room,score:(s.type=='Lab'&&p<S.lunch?50:0)+(repeat?100:0)+same.length*3+p*.5+Math.random()*2})}}
+let room='';if(free&&S.rooms.length){const r=pref.find(r=>r.type==(s.type=='Lab'?'Lab':'Classroom')&&Array.from({length:len},(_,k)=>!busyR[rn(r)+'|'+d+'-'+(p+k)]).every(Boolean));if(r)room=rn(r);else free=false}
+if(free){const same=mine.filter(c=>c.d==d),repeat=same.some(c=>c.code==s.code);opts.push({d,p,room,score:(s.type=='Lab'&&p<S.lunch?50:0)+(repeat?100:0)+same.length*3+p*.5+Math.random()*2})}}
 if(!opts.length){miss.push(`${s.code} ${s.type} for ${sec}: ${left} hour(s) have no free slot or suitable room`);load[t]-=left;break}
 const o=opts.sort((a,b)=>a.score-b.score)[0];
 for(let k=0;k<len;k++){const key=o.d+'-'+(o.p+k);busyS[sec][key]=busyT[t][key]=1;if(o.room)busyR[o.room+'|'+key]=1;cells.push({room:o.room,d:o.d,p:o.p+k,sec,code:s.code,type:s.type,t:S.tea[t].name})}
-left-=len}}
+for(let k=0;k<len;k++)mine.push(cells[cells.length-1-k]);
+left-=len;queue.shift()}}
 return{cells,miss,load,dropped}}
 function generate(){
 if(!S.subs.length||!S.tea.length){msg='Add at least one subject and one teacher.';draw();return}
@@ -133,13 +146,13 @@ const slot=p=>{const m=p<S.lunch?480+p*60:830+(p-S.lunch)*60;return clock(m)+'-<
 const short=s=>s.short||s.name.split(/\s+/).filter(w=>!/^(to|and|of|the|in)$/i.test(w)).map(w=>/^\d+$/.test(w)?' '+w:w[0].toUpperCase()).join('');
 function grid(title,list,label){
 let head=`<h2>${esc(title)}</h2>`,legend='';
-if(who=='sec'&&list.length){const sem=title.slice(0,-2),n={};list.forEach(c=>{if(c.type!='Lab'&&c.room)n[c.room]=(n[c.room]||0)+1});const home=Object.keys(n).sort((a,b)=>n[b]-n[a])[0]||'';
-head=`<div class="hd"><b>SIKSHA ‘O’ ANUSANDHAN DEEMED TO BE UNIVERSITY<br>INSTITUTE OF TECHNICAL EDUCATION &amp; RESEARCH<br>TIMETABLE – ${esc(sem)} B.TECH<br>SECTION – ${esc(title.slice(-1))}${home?'<br>ROOM NO: – '+esc(home):''}</b></div>`;
+if(who=='sec'&&list.length){const sem=semOf(title),n={};list.forEach(c=>{if(c.type!='Lab'&&c.room)n[c.room]=(n[c.room]||0)+1});const home=Object.keys(n).sort((a,b)=>n[b]-n[a])[0]||'';
+head=`<div class="hd"><b>SIKSHA ‘O’ ANUSANDHAN DEEMED TO BE UNIVERSITY<br>INSTITUTE OF TECHNICAL EDUCATION &amp; RESEARCH<br>TIMETABLE – ${esc(sem)} B.TECH<br>SECTION – ${esc(secOf(title))}${home?'<br>ROOM NO: – '+esc(home):''}</b></div>`;
 legend='<div class="leg">'+S.subs.filter(s=>s.sem==sem).map(s=>{const L=s.type=='Lab'?0:s.type=='Theory'?s.hrs:s.th,P=s.type=='Lab'?s.hrs:s.type=='Theory'?0:s.lab,t=[...new Set(list.filter(c=>c.code==s.code).map(c=>c.t))].join(', ')||'Not assigned';return esc(`${s.code} - ${s.name} (${short(s)}) - CR (${s.credit}) - ${L}L - ${P}P - ${t}`)}).join('<br>')+'</div>'}
 let h=head+`<div class="scroll"><table class="tt"><tr><th>Day</th>${Array.from({length:S.periods},(_,p)=>`<th>${slot(p)}</th>`).join('')}</tr>`;
 const at=(d,p)=>list.find(x=>x.d==d&&x.p==p),key=c=>c?[c.code,c.type,c.room,c[label]].join('|'):'';
 for(let d=0;d<S.days;d++){h+=`<tr><th>${FULL[d]}</th>`;for(let p=0;p<S.periods;){const c=at(d,p);if(!c){h+=`<td data-d="${d}" data-p="${p}" data-n="${esc(title)}">X</td>`;p++;continue}
-let n=1;if(c.type=='Lab')while(p+n<S.periods&&p+n!=S.lunch&&key(at(d,p+n))==key(c))n++;
+let n=1;if(c.type=='Lab'||patOf(c))while(p+n<S.periods&&p+n!=S.lunch&&key(at(d,p+n))==key(c))n++;
 const s=S.subs.find(x=>x.code==c.code),nm=(s?short(s):c.code)+(c.type=='Lab'?' LAB':'');
 h+=`<td draggable="true" style="--h:${[...c.code].reduce((a,x)=>(a*31+x.charCodeAt(0))%360,7)}" data-d="${d}" data-p="${p}" data-n="${esc(title)}" colspan="${n}" class="${c.type=='Lab'?'l':''}${c.lock?' lk':''}"><b>${esc(nm)}</b>${who!='sec'?'<br>'+esc(c[label]):''}${c.room&&who!='room'&&c.type=='Lab'?' ('+esc(c.room)+')':''}${who=='t'&&c.room&&c.type!='Lab'?'<br>'+esc(c.room):''}</td>`;p+=n}h+='</tr>'}
 return h+'</table></div>'+legend}
@@ -149,13 +162,14 @@ let editing=null,cur={},query='';
 function go(n){tab=n;editing=null;msg='';draw()}
 function startEdit(k,i){editing={k,i};draw()}
 function prefill(){if(!editing)return;const{k,i}=editing,x=S[k][i];if(!x)return;
-const v=k=='sems'?{sn:x.name,sc:x.secs}:k=='subs'?{c:x.code,n:x.name,sh:x.short||'',se:x.sem,bl:x.blk||2,cr:x.credit,ty:x.type,th:x.type=='Lab'?'':x.th??x.hrs,lh:x.type=='Theory'?'':x.lab??x.hrs}:k=='tea'?{tn:x.name,tm:x.max,tc:x.can,to:x.off||''}:{rb:x.block,rno:x.no,rt:x.type};
+const v=k=='sems'?{sn:x.name,sc:x.secs}:k=='subs'?{c:x.code,n:x.name,sh:x.short||'',se:x.sem,bl:x.blk||2,dp:x.dept||'',pt:x.pat||'',cr:x.credit,ty:x.type,th:x.type=='Lab'?'':x.th??x.hrs,lh:x.type=='Theory'?'':x.lab??x.hrs}:k=='tea'?{dt:x.dept||'',tn:x.base||x.name,tid:x.eid||'',tm:x.max,tc:x.can,to:x.off||''}:{rb:x.block,rno:x.no,rt:x.type};
 for(const id in v)$(id).value=v[id];
 const btn=$('view').querySelector&&$('view').querySelector('[onclick^="submit"]');if(btn){btn.textContent='Save changes';btn.insertAdjacentHTML('afterend','<button onclick="go(tab)">Cancel</button>')}}
 function submit(k,add){if(!editing||editing.k!=k){add();return}
 const i=editing.i,old=S[k].splice(i,1)[0],n=S[k].length;$('err').textContent='';add();
 if(S[k].length==n){S[k].splice(i,0,old);if(!$('err').textContent)alertMsg('Not saved. The name may be empty or already used.');return}
 const x=S[k].pop();S[k].splice(i,0,x);
+if(k=='tea'&&old.name!=x.name)(S.locks||[]).forEach(l=>{if(l.t==old.name)l.t=x.name});
 if(k=='sems')S.subs.forEach(s=>{if(s.sem==old.name)s.sem=x.name});
 if(k=='subs'&&old.code!=x.code)S.tea.forEach(t=>t.can=t.can.split(/[,\s]+/).map(c=>c==old.code?x.code:c).join(' '));
 editing=null;change()}
@@ -189,6 +203,10 @@ const tea=S.tea.filter(t=>!isOff(t,fday)&&!here.some(c=>c.t==t.name)).map(t=>({t
 const rooms=S.rooms.filter(r=>!here.some(c=>c.room==rn(r)));
 const box=(title,list)=>`<div class="card"><b>${list.length}</b><br>${title}<div style="max-height:200px;overflow:auto;margin-top:8px">${list.map(x=>`<span class="chip">${esc(x)}</span>`).join('')||'None'}</div></div>`;
 return`<div class="form"><select aria-label="Day" onchange="fday=+this.value;draw()">${FULL.slice(0,S.days).map((d,i)=>`<option value="${i}" ${i==fday?'selected':''}>${d}</option>`).join('')}</select><select aria-label="Time" onchange="fper=+this.value;draw()">${Array.from({length:S.periods},(_,p)=>`<option value="${p}" ${p==fper?'selected':''}>${slot(p).replace('<br>',' ')}</option>`).join('')}</select></div><div class="cards">${box('Free teachers',tea.map(x=>`${x.t.name} (${x.n} h)`))}${box('Free classrooms',rooms.filter(r=>r.type=='Classroom').map(rn))}${box('Free labs',rooms.filter(r=>r.type=='Lab').map(rn))}</div>`}
+function termBox(){return`<h2>Academic term</h2><div class="form"><button class="${S.term=='Odd'?'go':''}" onclick="setTerm('Odd')">Odd semester (1, 3, 5, 7)</button><button class="${S.term=='Even'?'go':''}" onclick="setTerm('Even')">Even semester (2, 4, 6, 8)</button></div>${S.term?`<div class="cards">${S.sems.map((s,i)=>`<label class="card"><strong>${esc(s.name)}</strong><br>Sections <input type="number" min="0" max="52" value="${s.secs}" style="width:100%" onchange="setSecs(${i},this.value)"></label>`).join('')}</div><p>Enter 0 for a semester that is not running.</p>`:''}`}
+function setTerm(v){const mem=S.secMem=S.secMem||{};S.sems.forEach(s=>mem[s.name]=s.secs);S.term=v;S.sems=(v=='Odd'?[1,3,5,7]:[2,4,6,8]).map(n=>({name:'Sem '+n,secs:mem['Sem '+n]??1}));editing=null;change()}
+function setSecs(i,v){S.sems[i].secs=Math.min(52,Math.max(0,Math.floor(+v)||0));change()}
+function setAllMax(){const n=Math.floor(+val('al'));if(!(n>=1&&n<=60)){alertMsg('Enter a limit between 1 and 60 hours.');return}S.defMax=n;S.tea.forEach(t=>t.max=n);editing=null;change()}
 function draw(){
 sel=null;$('ed').innerHTML='';
 $('nav').innerHTML=TABS.map(n=>`<button class="${n==tab?'on':''}" onclick="go('${n}')">${n}</button>`).join('');
@@ -199,11 +217,11 @@ if(TABS.indexOf(tab)<4){
 const opt=(k,l,a)=>`<label>${l} <select onchange="setOpt('${k}',this.value)">${a.map(v=>`<option ${v==S[k]?'selected':''}>${v}</option>`).join('')}</select></label>`;
 const page=tab=='Semesters'?`<p>Sample data is filled in. Remove it and add your own. Changes are saved in this browser.</p><p class="bad" id="err">${esc(msg)}</p>
 <div class="form"><button onclick="loadTest(this)">Load test data (50 faculty, 12 sections)</button></div>
-<h2>Bulk import (CSV)</h2><div class="form"><input type="file" accept=".csv,text/csv" aria-label="CSV file to import" onchange="importFile(this.files[0])"></div><details><summary>Column headings to use (one kind per file)</summary><p>Subjects: code,name,semester,sections,credit,theory,lab,short<br>Teachers: teacher,max,can (separate codes with spaces)<br>Rooms: block,room,type (Classroom or Lab)</p></details>
+<h2>Bulk import (CSV)</h2><div class="form"><input type="file" accept=".csv,text/csv" aria-label="CSV file to import" onchange="importFile(this.files[0])"></div><details><summary>Column headings to use (one kind per file)</summary><p>Subjects: code,name,semester,sections,credit,theory,lab,short,sessions (e.g. 3 3 2)<br>Teachers: teacher (or Faculty Name), id (or Employee ID), max, can (separate codes with spaces)<br>Subjects and teachers files can also have a department column.<br>Rooms: block,room,type (Classroom or Lab)</p></details>
 <h2>College week</h2><div class="form">${opt('days','Working days',[5,6])}${opt('periods','Periods per day',[6,7,8,10])}${opt('lunch','Lunch after period',[3,4,5])}</div>
-<h2>Semesters</h2><div class="form"><input id="sn" placeholder="Semester name"><input id="sc" type="number" min="1" placeholder="No. of sections"><button onclick="submit('sems',addSem)">Add semester</button></div>${table(['Semester','Sections'],S.sems.map(s=>[s.name,s.secs]),'sems')}
-`:`<p class="bad" id="err">${esc(msg)}</p>`+(tab=='Subjects'?`<h2>Subjects</h2><div class="form"><input id="c" placeholder="Code"><input id="n" placeholder="Subject name"><input id="sh" placeholder="Short name (optional)"><select id="se">${S.sems.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select><input id="cr" type="number" min="0" placeholder="Credit"><select id="ty"><option>Theory</option><option>Lab</option><option>Theory + Lab</option></select><input id="th" type="number" min="0" placeholder="Theory hours/week"><input id="lh" type="number" min="0" placeholder="Lab hours/week"><input id="bl" type="number" min="1" max="5" placeholder="Lab block periods (2)"><button onclick="submit('subs',addSub)">Add subject</button></div>${table(['Code','Name','Semester','Credit','Hours','Type'],S.subs.map(s=>[s.code,s.name,s.sem,s.credit,s.type=='Theory + Lab'?s.th+' theory + '+s.lab+' lab':s.hrs,s.type]),'subs')}
-`:tab=='Teachers'?`<h2>Teachers</h2><div class="form"><input id="tn" placeholder="Teacher name"><input id="tm" type="number" min="1" placeholder="Max hours/week (12)"><input id="tc" placeholder="Can teach codes (blank = any)"><input id="to" placeholder="Days off, e.g. Mon, Sat"><button onclick="submit('tea',addTea)">Add teacher</button></div>${table(['Name','Max hours','Can teach'],S.tea.map(t=>[t.name,t.max,t.can||'Any']),'tea')}
+${termBox()}<h2>Semesters</h2><div class="form"><input id="sn" placeholder="Semester name"><input id="sc" type="number" min="1" placeholder="No. of sections"><button onclick="submit('sems',addSem)">Add semester</button></div>${table(['Semester','Sections'],S.sems.map(s=>[s.name,s.secs]),'sems')}
+`:`<p class="bad" id="err">${esc(msg)}</p>`+(tab=='Subjects'?`<h2>Subjects</h2><div class="form"><input id="c" placeholder="Code"><input id="n" placeholder="Subject name"><input id="sh" placeholder="Short name (optional)"><input id="dp" placeholder="Department, e.g. CSE"><select id="se">${[...new Set([...S.sems.map(s=>s.name),...S.subs.map(s=>s.sem)])].map(n=>`<option>${esc(n)}</option>`).join('')}</select><input id="cr" type="number" min="0" placeholder="Credit"><select id="ty"><option>Theory</option><option>Lab</option><option>Theory + Lab</option></select><input id="th" type="number" min="0" placeholder="Theory hours/week"><input id="lh" type="number" min="0" placeholder="Lab hours/week"><input id="bl" type="number" min="1" max="5" placeholder="Lab block periods (2)"><input id="pt" placeholder="Sessions, e.g. 3,3,2 (optional)"><button onclick="submit('subs',addSub)">Add subject</button></div>${table(['Code','Name','Semester','Credit','Hours','Type','Department'],S.subs.map(s=>[s.code,s.name,s.sem,s.credit,(s.type=='Theory + Lab'?s.th+' theory + '+s.lab+' lab':s.hrs)+(s.pat?' ('+s.pat+')':''),s.type,s.dept||'']),'subs')}
+`:tab=='Teachers'?`<h2>Weekly limit for all teachers</h2><div class="form"><input id="al" type="number" min="1" max="60" placeholder="Hours/week" value="${S.defMax||''}"><button onclick="setAllMax()">Apply to all</button></div><h2>Teachers</h2><div class="form"><input id="tn" placeholder="Teacher name"><input id="tid" placeholder="Employee ID (optional)"><input id="dt" placeholder="Department, e.g. CSE"><input id="tm" type="number" min="1" placeholder="Max hours/week (blank = default)"><input id="tc" placeholder="Can teach codes (blank = any)"><input id="to" placeholder="Days off, e.g. Mon, Sat"><button onclick="submit('tea',addTea)">Add teacher</button></div>${table(['Name','Employee ID','Max hours','Can teach','Department'],S.tea.map(t=>[t.base||t.name,t.eid||'',t.max,t.can||'Any',t.dept||'']),'tea')}
 `:`<h2>Rooms</h2><div class="form"><input id="rb" placeholder="Block"><input id="rno" placeholder="Room no."><select id="rt"><option>Classroom</option><option>Lab</option></select><button onclick="submit('rooms',addRoom)">Add room</button></div>${table(['Block','Room no.','Type'],S.rooms.map(r=>[r.block,r.no,r.type]),'rooms')}
 `);
 $('view').innerHTML=page+gen;prefill();return}
@@ -217,31 +235,31 @@ function pickWho(w){who=w;query='';draw()}
 let dl=null,pick='all';
 function csvBar(){const o=(v,l)=>`<option value="${esc(v)}" ${v==pick?'selected':''}>${esc(l)}</option>`;
 return `<div class="form"><select aria-label="What to download" onchange="pick=this.value">${o('all','Whole timetable')}${S.sems.map(s=>o('m:'+s.name,'Semester: '+s.name)).join('')}${S.subs.map(s=>o('s:'+s.code,'Subject: '+s.code+' '+s.name)).join('')}</select><button onclick="csv()">Download CSV</button><button onclick="pdf()">Download PDF (all in this view)</button></div><p class="bad" id="derr"></p>`}
-async function csv(){const k=pick.slice(0,1),v=pick.slice(2),sem=c=>c.sec.slice(0,-2);
+async function csv(){const k=pick.slice(0,1),v=pick.slice(2),sem=c=>semOf(c.sec);
 const list=S.result.cells.filter(c=>pick=='all'||(k=='m'?sem(c)==v:c.code==v)).sort((a,b)=>a.sec.localeCompare(b.sec)||a.d-b.d||a.p-b.p);
 if(!list.length){$('derr').textContent='No scheduled classes for this choice.';return}
 const q=x=>{x=String(x??'');if(/^[=+\-@]/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"'};
-const rows=[['Semester','Section','Day','Period','Subject code','Subject name','Type','Teacher','Room'],...list.map(c=>[sem(c),c.sec.slice(-1),DAYS[c.d],c.p+1,c.code,(S.subs.find(s=>s.code==c.code)||{}).name,c.type,c.t,c.room||''])];
+const rows=[['Semester','Section','Day','Period','Subject code','Subject name','Type','Teacher','Room'],...list.map(c=>[sem(c),secOf(c.sec),DAYS[c.d],c.p+1,c.code,(S.subs.find(s=>s.code==c.code)||{}).name,c.type,c.t,c.room||''])];
 const name='timetable-'+(pick=='all'?'all':v.replace(/[^\w-]+/g,'-'))+'.csv';
 try{await dl.save({filename:name,data:'\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')})}catch(e){$('derr').textContent='The file was not saved. Tap Download CSV to try again.'}}
 var sel;
 const find=(d,p,n)=>S.result.cells.find(c=>c.d==d&&c.p==p&&c[who]==n);
-function block(c){if(c.type!='Lab')return[c];const all=S.result.cells.filter(x=>x.d==c.d&&['sec','code','type','t','room'].every(k=>x[k]==c[k])&&(x.p<S.lunch)==(c.p<S.lunch)).sort((a,b)=>a.p-b.p);
+function block(c){if(c.type!='Lab'&&!patOf(c))return[c];const all=S.result.cells.filter(x=>x.d==c.d&&['sec','code','type','t','room'].every(k=>x[k]==c[k])&&(x.p<S.lunch)==(c.p<S.lunch)).sort((a,b)=>a.p-b.p);
 let run=[];for(const x of all){if(run.length&&x.p!=run[run.length-1].p+1){if(run.includes(c))break;run=[]}run.push(x)}return run}
 const clash=()=>{const seen=new Set();for(const c of S.result.cells)if(S.tea.some(t=>t.name==c.t&&isOff(t,c.d)))return 'The teacher is off that day.';for(const c of S.result.cells)for(const k of['s'+c.sec,'t'+c.t,c.room&&'r'+c.room]){if(!k)continue;const id=k+'|'+c.d+'|'+c.p;if(seen.has(id))return{s:'The section',t:'The teacher',r:'The room'}[k[0]]+' is already busy in that slot.';seen.add(id)}return''};
 function attempt(changes){const old=changes.map(([c])=>({...c}));changes.forEach(([c,v])=>Object.assign(c,v));const err=clash();if(err)changes.forEach(([c],i)=>Object.assign(c,old[i]));return err}
 function finish(err){if(err){$('ed').textContent=err;sel=null;document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'));return}
 S.locks=S.result.cells.filter(c=>c.lock);S.result.load=S.tea.map(t=>S.result.cells.filter(c=>c.t==t.name).length);save();keep();const x=[...document.querySelectorAll('.scroll')].map(e=>e.scrollLeft),y=scrollY;draw();document.querySelectorAll('.scroll').forEach((e,i)=>e.scrollLeft=x[i]);scrollTo(0,y)}
 function move(a,d,p,n){if(a.n!=n){finish('Move a class within the same timetable.');return}
-const c=find(a.d,a.p,n);if(!c)return;const A=block(c),o=find(d,p,n),B=o?block(o):[];
-if(A.includes(o)){finish('Choose a slot outside this class.');return}
+const c=find(a.d,a.p,n);if(!c)return;const full=block(c),A=a.take&&a.take<full.length?full.slice(-a.take):full,o=find(d,p,n),B=o?block(o):[];
+if(full.includes(o)){finish('Choose a slot outside this class.');return}
 const to=B.length?B[0]:{d:+d,p:+p},from={d:A[0].d,p:A[0].p},plan=[];
 for(const[list,at]of[[A,to],[B,from]]){if(!list.length)continue;if(at.p+list.length>S.periods||(at.p<S.lunch&&at.p+list.length>S.lunch)){finish('This class does not fit there.');return}
 list.forEach((x,i)=>plan.push([x,{d:+at.d,p:+at.p+i}]))}
 let err=attempt(plan);if(err.startsWith('The room')){for(const[c,v]of plan){const r=S.rooms.filter(r=>r.type==(c.type=='Lab'?'Lab':'Classroom')).map(rn).find(room=>!S.result.cells.some(x=>!plan.some(q=>q[0]==x)&&x.room==room&&x.d==v.d&&x.p==v.p));if(r)v.room=r}err=attempt(plan)}if(!err)plan.forEach(([c])=>c.lock=true);finish(err)}
 function panel(c){const opt=(a,v)=>a.map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).join('');
 const rooms=S.rooms.filter(r=>r.type==(c.type=='Lab'?'Lab':'Classroom')).map(rn);
-$('ed').innerHTML=`<b>${esc(c.code)} · ${esc(c.sec)}</b>: tap another slot to move or swap.<div class="form"><label>Teacher <select onchange="edit('t',this.value)">${opt(S.tea.map(t=>t.name),c.t)}</select></label>${rooms.length?`<label>Room <select onchange="edit('room',this.value)">${opt(rooms,c.room)}</select></label>`:''}<button onclick="lockSel()">${c.lock?'Unlock':'Lock'}</button><button onclick="draw()">Cancel</button></div>`}
+$('ed').innerHTML=`<b>${esc(c.code)} · ${esc(c.sec)}</b>: tap another slot to move or swap.<div class="form">${block(c).length>1?`<label>Periods to move <select onchange="sel.take=+this.value"><option value="0">Whole block (${block(c).length})</option>${Array.from({length:block(c).length-1},(_,i)=>`<option value="${i+1}">Last ${i+1} only</option>`).join('')}</select></label>`:''}<label>Teacher <select onchange="edit('t',this.value)">${opt(S.tea.map(t=>t.name),c.t)}</select></label>${rooms.length?`<label>Room <select onchange="edit('room',this.value)">${opt(rooms,c.room)}</select></label>`:''}<button onclick="lockSel()">${c.lock?'Unlock':'Lock'}</button><button onclick="draw()">Cancel</button></div>`}
 function edit(k,v){const list=block(find(sel.d,sel.p,sel.n));
 if(k=='t'){const t=S.tea.find(t=>t.name==v);if(S.result.cells.filter(c=>c.t==v&&!list.includes(c)).length+list.length>t.max){finish(v+' would exceed the weekly limit.');return}}
 if(k=='t'){const t=S.tea.find(t=>t.name==v);if(!canTeach(t,list[0].code)){finish(v+' is not listed to teach '+list[0].code+'.');return}}
@@ -256,15 +274,16 @@ $('view').addEventListener('drop',e=>{const td=cell(e);if(!td||!sel)return;e.pre
 function parseCSV(t){const out=[[]];let f='',q=false;t=t.replace(/^\ufeff/,'');
 for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}else if(c=='"')q=true;else if(c==','){out.at(-1).push(f);f=''}else if(c=='\n'){out.at(-1).push(f);f='';out.push([])}else if(c!='\r')f+=c}
 out.at(-1).push(f);return out.filter(r=>r.some(x=>x.trim()))}
-function importText(text){const[head,...rows]=parseCSV(text);const H=(head||[]).map(x=>x.trim().toLowerCase());
+function importText(text){const[head,...rows]=parseCSV(text);let H=(head||[]).map(x=>x.trim().toLowerCase());
+if(!H.includes('code')&&!H.includes('room')){const alias={teacher:['teacher','teachername','faculty','facultyname','employeename','name'],id:['id','idno','idnumber','employeeid','empid','facultyid','workingid','workingidnumber','employeenumber','empno'],max:['max','maxhours','load','maxload'],can:['can','canteach','subjects','subjectcodes']};H=H.map(x=>{const k=x.replace(/[^a-z]/g,'');return Object.keys(alias).find(a=>alias[a].includes(k))||x})}
 const kind=H.includes('code')?'sub':H.includes('teacher')?'tea':H.includes('room')?'room':'';
 if(!kind){msg='Column headings not recognised. Nothing was imported.';draw();return}
 let added=0;const bad=[];rows.forEach((r,i)=>{const o={};H.forEach((k,j)=>o[k]=(r[j]||'').trim());
-if(kind=='sub'){const code=o.code.toUpperCase(),credit=+o.credit,lab=+o.lab||0;let th=+o.theory||0;if(!th&&!lab)th=Math.round(credit)||0;
-if(!code||!o.name||!o.semester||!o.credit||!(credit>=0)||!(th+lab>0)||S.subs.some(s=>s.code==code))return bad.push(i+2);
+if(kind=='sub'){const code=o.code.toUpperCase(),credit=+o.credit,lab=+o.lab||0;let th=+o.theory||0;const pat=patList(o.sessions),ps=pat.reduce((a,b)=>a+b,0);if(!th&&!lab)th=ps||Math.round(credit)||0;
+if(!code||!o.name||!o.semester||!o.credit||!(credit>=0)||!(th+lab>0)||!patOk(pat,th||lab)||S.subs.some(s=>s.code==code))return bad.push(i+2);
 if(!S.sems.some(s=>s.name==o.semester))S.sems.push({name:o.semester,secs:Math.max(1,+o.sections||1)});
-S.subs.push({code,name:o.name,sem:o.semester,credit,short:o.short||'',th,lab,hrs:th+lab,type:th&&lab?'Theory + Lab':lab?'Lab':'Theory'})}
-else if(kind=='tea'){if(!o.teacher||S.tea.some(t=>t.name==o.teacher))return bad.push(i+2);S.tea.push({name:o.teacher,max:+o.max||12,can:(o.can||'').toUpperCase()})}
+S.subs.push({dept:o.department||o.dept||'',pat:pat.join(','),code,name:o.name,sem:o.semester,credit,short:o.short||'',th,lab,hrs:th+lab,type:th&&lab?'Theory + Lab':lab?'Lab':'Theory'})}
+else if(kind=='tea'){const base=o.teacher,eid=o.id||'',name=fullName(base,eid);if(!base||taken(name,eid))return bad.push(i+2);S.tea.push({dept:o.department||o.dept||'',name,base,eid,max:+o.max||S.defMax||12,can:(o.can||'').replace(/;/g,' ').toUpperCase()})}
 else{if(!o.block||!o.room||S.rooms.some(x=>x.block==o.block&&x.no==o.room))return bad.push(i+2);S.rooms.push({block:o.block,no:o.room,type:/^lab$/i.test(o.type)?'Lab':'Classroom'})}
 added++});
 change();msg=`Imported ${added} row(s).`+(bad.length?` Skipped line(s) ${bad.join(', ')}: missing, invalid or already listed.`:'');draw()}
@@ -282,7 +301,7 @@ try{await dl.save({filename:'timetable-'+(who=='t'?'teachers':who=='room'?'rooms
 let away='',day=0;
 function subView(){const R=S.result;if(!R){$('view').innerHTML='<p>Generate a timetable first.</p><button class="go" onclick="generate()">Generate timetable</button>';return}
 if(!S.tea.some(t=>t.name==away))away=S.tea[0]?.name||'';if(day>=S.days)day=0;
-const rows=R.cells.filter(c=>c.t==away&&c.d==day).sort((a,b)=>a.p-b.p).map(c=>{const free=S.tea.filter(t=>t.name!=away&&!R.cells.some(x=>x.t==t.name&&x.d==day&&x.p==c.p)).map(t=>{const can=t.can.split(/[,\s]+/).filter(Boolean);return{n:t.name,load:R.cells.filter(x=>x.t==t.name).length,ok:!can.length||can.includes(c.code)}}).sort((a,b)=>b.ok-a.ok||a.load-b.load);
+const rows=R.cells.filter(c=>c.t==away&&c.d==day).sort((a,b)=>a.p-b.p).map(c=>{const free=S.tea.filter(t=>t.name!=away&&!R.cells.some(x=>x.t==t.name&&x.d==day&&x.p==c.p)).map(t=>{return{n:t.name,load:R.cells.filter(x=>x.t==t.name).length,ok:canTeach(t,c.code)}}).sort((a,b)=>b.ok-a.ok||a.load-b.load);
 return`<tr><td>${slot(c.p)}</td><td>${esc(c.code)} ${esc(c.type)}<br>${esc(c.sec)} ${esc(c.room||'')}</td><td>${(()=>{const line=f=>esc(`${f.n} (${f.load} h${f.ok?', can teach this':''})`),rest=free.slice(3);return(free.slice(0,3).map(line).join('<br>')||'No one is free')+(rest.length?`<details><summary>${rest.length} more free</summary><div style="max-height:160px;overflow:auto">${rest.map(line).join('<br>')}</div></details>`:'')})()}</td></tr>`}).join('');
 $('view').innerHTML=`<h2>Find a substitute</h2><div class="form"><label>Absent teacher <select onchange="away=this.value;draw()">${S.tea.map(t=>`<option ${t.name==away?'selected':''}>${esc(t.name)}</option>`).join('')}</select></label><label>Day <select onchange="day=+this.value;draw()">${FULL.slice(0,S.days).map((d,i)=>`<option value="${i}" ${i==day?'selected':''}>${d}</option>`).join('')}</select></label></div>${rows?`<div class="scroll"><table><tr><th>Time</th><th>Class</th><th>Free teachers</th></tr>${rows}</table></div>`:'<p>No classes for this teacher on this day.</p>'}`}
 function loadTest(b){if(b&&!b.dataset.ok){b.dataset.ok=1;b.textContent='Tap again to replace all current data';return}
